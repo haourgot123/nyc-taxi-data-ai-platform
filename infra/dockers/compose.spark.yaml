@@ -1,0 +1,22 @@
+---
+services:
+  # Batch Spark jobs (Bronze -> Silver -> Gold). Not a long-running service:
+  # each job runs in a throwaway container, e.g.
+  #   docker compose -f infra/dockers/compose.yaml run --rm spark-jobs bronze_to_silver
+  spark-jobs:
+    build:
+      context: ../../spark-jobs
+      args:
+        SPARK_VERSION: ${SPARK_VERSION}
+        ICEBERG_VERSION: ${ICEBERG_VERSION}
+    image: nyc-taxi/spark-jobs:${SPARK_VERSION}
+    profiles: ["spark"]
+    depends_on:
+      iceberg-rest:
+        condition: service_healthy
+    environment:
+      ICEBERG_REST_URI: http://iceberg-rest:8181
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION}
+      SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}

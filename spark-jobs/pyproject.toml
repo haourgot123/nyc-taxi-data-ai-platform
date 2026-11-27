@@ -1,0 +1,29 @@
+[project]
+name = "lakehouse-jobs"
+version = "0.1.0"
+description = "Spark jobs for the NYC Taxi lakehouse: Bronze -> Silver -> Gold on Apache Iceberg"
+requires-python = ">=3.8"
+# pyspark is provided by the Spark image (/opt/spark/python), not installed from PyPI
+dependencies = ["holidays<1.0"]
+
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+lakehouse_jobs = ["seeds/*.csv"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py38"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# Spark column expressions use `== None`-free style, but `~` / `&` chains are idiomatic
+ignore = ["B008"]

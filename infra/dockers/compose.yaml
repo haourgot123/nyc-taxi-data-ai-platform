@@ -17,3 +17,5 @@ include:
     env_file: ../../.env
   - path: compose.iceberg-sink.yaml
     env_file: ../../.env
+  - path: compose.spark.yaml
+    env_file: ../../.env

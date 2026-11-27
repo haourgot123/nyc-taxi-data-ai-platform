@@ -6,7 +6,7 @@ services:
     # so that Debezium can capture change
     image: postgres:${POSTGRES_VERSION}
     command: ['postgres', '-c', 'wal_level=logical']
-    container_name: cdc-postgresql
+    container_name: postgresql
     healthcheck:
       # $$ escapes Compose interpolation; the container shell expands the variable
       test: ['CMD-SHELL', 'psql -U $${POSTGRES_USER} -d $${POSTGRES_DB} -c "SELECT 1"']

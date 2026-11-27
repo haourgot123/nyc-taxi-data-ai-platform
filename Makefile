@@ -1,8 +1,10 @@
 CDC_CONNECTOR := ./scripts/cdc-connector.sh
 ICEBERG_SINK := ./scripts/iceberg-sink.sh
+SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 
 .PHONY: cdc-connector cdc-connector-status cdc-connector-delete \
-        iceberg-sink iceberg-sink-status iceberg-sink-delete
+        iceberg-sink iceberg-sink-status iceberg-sink-delete \
+        spark-build spark-test spark-silver spark-gold spark-all
 
 # Register (or update) the Debezium Postgres CDC connector
 cdc-connector:
@@ -23,3 +25,23 @@ iceberg-sink-status:
 
 iceberg-sink-delete:
 	@bash $(ICEBERG_SINK) delete
+
+# ----- Spark batch jobs (each runs in a throwaway container) -----
+# Pass ARGS="--full-refresh" to ignore watermarks and reprocess everything.
+# Each run needs ~2GB RAM: stop the simulator / control-center first on small machines.
+spark-build:
+	docker compose -f infra/dockers/compose.yaml --profile spark build spark-jobs
+
+spark-test:
+	$(SPARK_RUN) test
+
+# Bronze -> Silver: dedup CDC, clean, enrich, MERGE (bad rows -> silver.trips_quarantine)
+spark-silver:
+	$(SPARK_RUN) bronze_to_silver $(ARGS)
+
+# Silver -> Gold: recompute changed days of the marts
+spark-gold:
+	$(SPARK_RUN) silver_to_gold $(ARGS)
+
+spark-all:
+	$(SPARK_RUN) all $(ARGS)
