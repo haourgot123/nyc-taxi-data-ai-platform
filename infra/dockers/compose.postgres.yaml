@@ -1,0 +1,26 @@
+---
+services:
+  # Source OLTP database (NYC trips) - Debezium reads its WAL
+  postgresql:
+    # Set wal_level from replica (default) to logical
+    # so that Debezium can capture change
+    image: postgres:${POSTGRES_VERSION}
+    command: ['postgres', '-c', 'wal_level=logical']
+    container_name: cdc-postgresql
+    healthcheck:
+      # $$ escapes Compose interpolation; the container shell expands the variable
+      test: ['CMD-SHELL', 'psql -U $${POSTGRES_USER} -d $${POSTGRES_DB} -c "SELECT 1"']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    ports:
+      - "${POSTGRES_PORT}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - cdc_postgres_data:/var/lib/postgresql/data
+
+volumes:
+  cdc_postgres_data:

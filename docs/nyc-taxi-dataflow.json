@@ -1,0 +1,421 @@
+{
+  "schema_version": 1,
+  "diagram_type": "dataflow",
+  "meta": {
+    "title": "NYC Taxi Data + AI Platform — Luồng dữ liệu",
+    "locale": "vi",
+    "output": "docs/nyc-taxi-dataflow.html",
+    "quality_profile": "showcase",
+    "legend": {
+      "entries": {
+        "dashed": {
+          "label": "batch / điều phối bởi Airflow"
+        }
+      }
+    }
+  },
+  "stages": [
+    {
+      "label": "Nguồn & CDC"
+    },
+    {
+      "label": "Streaming"
+    },
+    {
+      "label": "Lakehouse (Iceberg)"
+    },
+    {
+      "label": "Truy vấn & Feature Store"
+    },
+    {
+      "label": "BI & AI"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "dataset",
+      "type": "external",
+      "label": "NYC Dataset",
+      "sublabel": "Parquet · Python producer",
+      "stage": 0,
+      "row": 0,
+      "tag": "nguồn",
+      "explanation": "Bước 1. Dữ liệu chuyến đi NYC TLC (yellow/green taxi, file Parquet theo tháng). Một Python producer (pandas + psycopg) đọc file và INSERT từng lô vào PostgreSQL theo nhịp thời gian pickup để mô phỏng streaming. Nên giả lập thêm UPDATE (sửa giá cước, tip) và DELETE (huỷ chuyến) để luồng CDC và MERGE INTO có ý nghĩa."
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL",
+      "sublabel": "OLTP · wal_level=logical",
+      "stage": 0,
+      "row": 1,
+      "tag": "WAL",
+      "explanation": "Bước 2. Cơ sở dữ liệu nghiệp vụ giả lập với bảng trips, zones. Bật wal_level=logical và tạo publication + replication slot để Debezium đọc thay đổi mà không phải query bảng."
+    },
+    {
+      "id": "debezium",
+      "type": "backend",
+      "label": "Debezium",
+      "sublabel": "Postgres connector · pgoutput",
+      "stage": 0,
+      "row": 2,
+      "tag": "CDC",
+      "explanation": "Bước 3. Debezium PostgreSQL connector chạy trên Kafka Connect, đọc WAL qua plugin pgoutput. Mỗi thay đổi thành một event gồm before, after, op (c/u/d/r), ts_ms, lsn. Snapshot ban đầu phát op=r."
+    },
+    {
+      "id": "kafka",
+      "type": "messagebus",
+      "label": "Apache Kafka",
+      "sublabel": "KRaft + Schema Registry (Avro)",
+      "stage": 1,
+      "row": 1,
+      "tag": "topics",
+      "explanation": "Bước 4. Kafka (chế độ KRaft, không cần ZooKeeper) giữ topic CDC, ví dụ cdc.public.trips, key là trip_id để giữ thứ tự theo bản ghi. Confluent/Apicurio Schema Registry lưu schema Avro và kiểm soát schema evolution. Hai consumer group độc lập: Kafka Connect (ingest) và Flink (feature)."
+    },
+    {
+      "id": "connect",
+      "type": "backend",
+      "label": "Kafka Connect",
+      "sublabel": "Iceberg Sink Connector",
+      "stage": 1,
+      "row": 0,
+      "tag": "ingest",
+      "explanation": "Bước 5. Iceberg Kafka Connect Sink ghi event thô vào bảng bronze.trips_cdc, commit theo chu kỳ (vd 1–5 phút) với exactly-once. Chỉ cấu hình, không viết code. Tách khỏi Flink để lỗi hoặc deploy lại job feature không ảnh hưởng ingestion."
+    },
+    {
+      "id": "flink",
+      "type": "backend",
+      "label": "Apache Flink",
+      "sublabel": "Flink SQL · RocksDB state",
+      "stage": 1,
+      "row": 3,
+      "tag": "stream",
+      "explanation": "Bước 10. Flink đọc cùng topic CDC, dùng watermark trên pickup_time và cửa sổ trượt/tumbling để tính feature real-time: số chuyến theo zone 5/15 phút, giá trung bình, tốc độ trung bình, tỉ lệ huỷ. State lưu trong RocksDB, checkpoint lên MinIO. Ghi đồng thời ra Redis (qua Feast push) và bảng Iceberg gold.realtime_features."
+    },
+    {
+      "id": "bronze",
+      "type": "database",
+      "label": "Bronze",
+      "sublabel": "Iceberg · MinIO · Nessie",
+      "stage": 2,
+      "row": 0,
+      "tag": "raw",
+      "explanation": "Bước 6. Bảng bronze.trips_cdc lưu event CDC nguyên bản, append-only, partition theo ngày ingest. Dữ liệu nằm trên MinIO (S3), metadata quản lý bởi Nessie (hoặc Iceberg REST catalog). Dùng để replay khi cần tính lại Silver."
+    },
+    {
+      "id": "silver",
+      "type": "database",
+      "label": "Silver",
+      "sublabel": "Spark · Great Expectations",
+      "stage": 2,
+      "row": 1,
+      "tag": "cleaned",
+      "explanation": "Bước 7. Spark job (Airflow lập lịch) đọc phần Bronze mới theo snapshot, lấy event mới nhất mỗi trip_id theo lsn, làm sạch (loại khoảng cách âm, giá vô lý, thời gian sai), chuẩn hoá kiểu, join bảng zone, rồi MERGE INTO silver.trips để áp dụng insert/update/delete. Great Expectations chặn ghi khi vi phạm kiểm tra chất lượng."
+    },
+    {
+      "id": "gold",
+      "type": "database",
+      "label": "Gold",
+      "sublabel": "Spark · mart + feature tables",
+      "stage": 2,
+      "row": 2,
+      "tag": "curated",
+      "explanation": "Bước 8. Spark tổng hợp từ Silver thành data mart (doanh thu theo zone/giờ, nhu cầu theo khu vực) và bảng feature batch (thống kê theo zone, theo giờ trong ngày, theo ngày trong tuần). Bảng gold.realtime_features do Flink ghi. Quy tắc: Spark là nơi duy nhất ghi bảng batch, Flink chỉ ghi bảng realtime của riêng nó."
+    },
+    {
+      "id": "airflow",
+      "type": "backend",
+      "label": "Apache Airflow",
+      "sublabel": "orchestration · DAGs",
+      "stage": 3,
+      "row": 4,
+      "tag": "điều phối",
+      "explanation": "Điều phối toàn bộ phần batch bằng các DAG. (1) dag_lakehouse: SparkSubmitOperator chạy Bronze→Silver, task Great Expectations kiểm tra, rồi Silver→Gold, theo lịch hằng giờ hoặc theo sensor có snapshot Bronze mới. (2) dag_feast_materialize: chạy feast materialize-incremental đẩy feature batch từ Gold lên Redis sau khi Gold xong. (3) dag_retrain: hằng ngày/tuần lấy training set từ Feast, train, log và đăng ký model vào MLflow. (4) dag_iceberg_maintenance: rewrite_data_files, expire_snapshots, remove_orphan_files cho Bronze/Silver/Gold. Airflow chỉ ra lệnh và theo dõi, không chở dữ liệu. Kafka Connect và Flink là job chạy liên tục nên không do Airflow lập lịch."
+    },
+    {
+      "id": "trino",
+      "type": "backend",
+      "label": "Trino",
+      "sublabel": "Iceberg connector · SQL",
+      "stage": 3,
+      "row": 0,
+      "tag": "query",
+      "explanation": "Bước 9a. Trino query trực tiếp bảng Gold qua Iceberg connector (cùng catalog Nessie), không cần sao chép dữ liệu sang kho khác."
+    },
+    {
+      "id": "offline",
+      "type": "database",
+      "label": "Offline Store",
+      "sublabel": "Feast · Spark/Trino trên Gold",
+      "stage": 3,
+      "row": 1,
+      "tag": "Feast",
+      "explanation": "Bước 11. Feast feature repository định nghĩa entity (zone_id, trip_id) và feature view. Offline store đọc thẳng bảng Gold (không sao chép), dùng get_historical_features để join point-in-time chính xác, tránh rò rỉ dữ liệu tương lai."
+    },
+    {
+      "id": "online",
+      "type": "database",
+      "label": "Online Store",
+      "sublabel": "Feast · Redis",
+      "stage": 3,
+      "row": 3,
+      "tag": "Feast",
+      "explanation": "Bước 10–11. Redis giữ giá trị feature mới nhất theo entity. Nhận feature real-time từ Flink (Feast push source, cập nhật mỗi vài giây) và feature batch từ Gold qua feast materialize-incremental (Airflow chạy hằng giờ). Độ trễ đọc cỡ mili-giây."
+    },
+    {
+      "id": "superset",
+      "type": "frontend",
+      "label": "Apache Superset",
+      "sublabel": "dashboard · SQL Lab",
+      "stage": 4,
+      "row": 0,
+      "tag": "BI",
+      "explanation": "Bước 9b. Dashboard doanh thu, nhu cầu theo zone, giờ cao điểm. Kết nối Trino qua SQLAlchemy."
+    },
+    {
+      "id": "training",
+      "type": "backend",
+      "label": "AI Training",
+      "sublabel": "XGBoost / LightGBM · PyTorch",
+      "stage": 4,
+      "row": 1,
+      "tag": "ML",
+      "explanation": "Bước 12. Huấn luyện các bài toán như dự đoán giá cước, thời gian chuyến (ETA), nhu cầu theo zone. Lấy training set từ Feast offline store, chạy bằng Python hoặc Spark, Airflow lập lịch retrain."
+    },
+    {
+      "id": "mlflow",
+      "type": "backend",
+      "label": "MLflow",
+      "sublabel": "tracking + model registry",
+      "stage": 4,
+      "row": 2,
+      "tag": "ML",
+      "explanation": "Bước 13. Ghi lại tham số, metric, artifact cho mỗi lần train. Model tốt nhất được đăng ký vào Model Registry và gắn alias (champion/challenger) để triển khai."
+    },
+    {
+      "id": "serving",
+      "type": "frontend",
+      "label": "Model Serving",
+      "sublabel": "BentoML / FastAPI",
+      "stage": 4,
+      "row": 3,
+      "tag": "ML",
+      "explanation": "Bước 14. API inference nhận request (vd: pickup zone, dropoff zone, thời điểm), lấy feature mới nhất từ Redis qua Feast get_online_features, nạp model alias champion từ MLflow, trả về giá/ETA dự đoán."
+    }
+  ],
+  "flows": [
+    {
+      "id": "f-fake",
+      "from": "dataset",
+      "to": "postgres",
+      "label": "INSERT theo lô",
+      "classification": "fake streaming",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-wal",
+      "from": "postgres",
+      "to": "debezium",
+      "label": "logical WAL",
+      "classification": "replication slot",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-cdc",
+      "from": "debezium",
+      "to": "kafka",
+      "label": "CDC events Avro",
+      "classification": "op c/u/d/r",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-sink",
+      "from": "kafka",
+      "to": "connect",
+      "label": "cdc.public.trips",
+      "classification": "consumer group ingest",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-bronze",
+      "from": "connect",
+      "to": "bronze",
+      "label": "append raw CDC",
+      "classification": "commit 1–5 phút",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-silver",
+      "from": "bronze",
+      "to": "silver",
+      "label": "Spark MERGE INTO",
+      "classification": "dedup + GE check",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-gold",
+      "from": "silver",
+      "to": "gold",
+      "label": "Spark aggregate",
+      "classification": "mart + feature batch",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-stream",
+      "from": "kafka",
+      "to": "flink",
+      "label": "stream CDC",
+      "variant": "default"
+    },
+    {
+      "id": "f-rt-gold",
+      "from": "flink",
+      "to": "gold",
+      "label": "realtime_features",
+      "variant": "default"
+    },
+    {
+      "id": "f-rt-online",
+      "from": "flink",
+      "to": "online",
+      "label": "Feast push",
+      "classification": "vài giây",
+      "variant": "emphasis"
+    },
+    {
+      "id": "f-trino",
+      "from": "gold",
+      "to": "trino",
+      "label": "đọc data mart",
+      "variant": "default"
+    },
+    {
+      "id": "f-offline",
+      "from": "gold",
+      "to": "offline",
+      "label": "feature tables",
+      "classification": "không sao chép",
+      "variant": "default"
+    },
+    {
+      "id": "f-materialize",
+      "from": "gold",
+      "to": "online",
+      "label": "feast materialize",
+      "classification": "Airflow hằng giờ",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-bi",
+      "from": "trino",
+      "to": "superset",
+      "label": "SQL query",
+      "variant": "default"
+    },
+    {
+      "id": "f-train",
+      "from": "offline",
+      "to": "training",
+      "label": "training set",
+      "classification": "point-in-time join",
+      "variant": "default"
+    },
+    {
+      "id": "f-register",
+      "from": "training",
+      "to": "mlflow",
+      "label": "model + metrics",
+      "variant": "default"
+    },
+    {
+      "id": "f-deploy",
+      "from": "mlflow",
+      "to": "serving",
+      "label": "alias champion",
+      "classification": "load model",
+      "variant": "default"
+    },
+    {
+      "id": "f-af-spark",
+      "from": "airflow",
+      "to": "gold",
+      "label": "trigger Spark ETL",
+      "classification": "Bronze→Silver→Gold + GE",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-af-feast",
+      "from": "airflow",
+      "to": "online",
+      "label": "trigger materialize",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-af-train",
+      "from": "airflow",
+      "to": "training",
+      "label": "trigger retrain",
+      "variant": "dashed"
+    },
+    {
+      "id": "f-lookup",
+      "from": "online",
+      "to": "serving",
+      "label": "get_online_features",
+      "classification": "ms latency",
+      "variant": "emphasis"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "① Ingestion: Nguồn → Bronze",
+      "items": [
+        "Python producer đọc Parquet NYC TLC, INSERT/UPDATE/DELETE vào PostgreSQL theo nhịp thời gian",
+        "Debezium đọc logical WAL (pgoutput), phát event CDC dạng Avro vào Kafka, schema lưu ở Schema Registry",
+        "Kafka Connect Iceberg Sink ghi event thô vào bronze.trips_cdc trên MinIO, metadata ở Nessie",
+        "Chỉ một nơi ghi vào Bronze, có thể replay để tính lại toàn bộ"
+      ]
+    },
+    {
+      "dot": "cyan",
+      "title": "② Batch: Bronze → Silver → Gold → BI",
+      "items": [
+        "Spark lấy event mới nhất theo trip_id + lsn, làm sạch, join zone, MERGE INTO silver.trips",
+        "Great Expectations kiểm tra trước khi ghi Silver và Gold, lỗi thì dừng pipeline",
+        "Spark tổng hợp data mart và feature batch vào Gold",
+        "Trino query Gold qua Iceberg connector, Superset vẽ dashboard"
+      ]
+    },
+    {
+      "dot": "violet",
+      "title": "③ Real-time: Kafka → Flink → Feature Store",
+      "items": [
+        "Flink SQL đọc topic CDC, tính feature theo cửa sổ thời gian (số chuyến/zone 5 phút, giá TB...)",
+        "Ghi cùng một giá trị vào Redis (Feast push) và gold.realtime_features để tránh training–serving skew",
+        "Feast materialize đẩy feature batch từ Gold lên Redis theo lịch Airflow"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "④ ML: Training → Registry → Serving",
+      "items": [
+        "Feast get_historical_features tạo training set point-in-time từ Gold",
+        "Train XGBoost/LightGBM (giá cước, ETA, nhu cầu), log vào MLflow Tracking",
+        "Đăng ký model vào MLflow Registry, gắn alias champion",
+        "BentoML/FastAPI nạp model champion, lấy feature từ Redis, trả kết quả trong vài ms"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "Thành phần xuyên suốt",
+      "items": [
+        "Apache Airflow: lập lịch Spark, Feast materialize, retrain, bảo trì Iceberg (rewrite_data_files, expire_snapshots)",
+        "Great Expectations: data quality cho Bronze→Silver và Silver→Gold",
+        "Prometheus + Grafana: Kafka consumer lag, Flink checkpoint/backpressure, thời gian job Spark, latency serving",
+        "DataHub: catalog + lineage từ Kafka, Spark, Airflow, Trino",
+        "Hạ tầng: Docker Compose hoặc Kubernetes (ArgoCD để deploy theo GitOps)"
+      ]
+    }
+  ]
+}

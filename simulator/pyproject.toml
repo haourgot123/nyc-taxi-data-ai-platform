@@ -1,0 +1,36 @@
+[project]
+name = "nyc-taxi-simulator"
+version = "0.1.0"
+description = "Replays NYC Yellow Taxi trips into PostgreSQL to drive the CDC pipeline"
+requires-python = ">=3.11"
+dependencies = [
+    "pyarrow>=16.0",
+    "psycopg[binary]>=3.1",
+    "python-dotenv>=1.0",
+]
+
+[project.scripts]
+simulator = "simulator.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/simulator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

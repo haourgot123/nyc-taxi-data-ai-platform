@@ -1,0 +1,23 @@
+{
+  "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+  "tasks.max": "1",
+
+  "database.hostname": "postgresql",
+  "database.port": "5432",
+  "database.user": "${POSTGRES_USER}",
+  "database.password": "${POSTGRES_PASSWORD}",
+  "database.dbname": "${POSTGRES_DB}",
+
+  "plugin.name": "pgoutput",
+  "slot.name": "debezium_cdc",
+  "publication.name": "debezium_cdc_publication",
+  "publication.autocreate.mode": "filtered",
+
+  "topic.prefix": "cdc",
+  "table.include.list": "${CDC_TABLE_INCLUDE_LIST}",
+  "snapshot.mode": "initial",
+
+  "decimal.handling.mode": "double",
+  "time.precision.mode": "connect",
+  "tombstones.on.delete": "true"
+}

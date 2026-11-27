@@ -1,0 +1,19 @@
+name: nyc-taxi
+
+# Merge the child compose files into one project / network,
+# so services can reach each other by name across files (e.g. broker:29092).
+# Run from the repo root:
+#   docker compose -f infra/dockers/compose.yaml up -d
+include:
+  - path: compose.postgres.yaml
+    env_file: ../../.env
+  - path: compose.kafka.yaml
+    env_file: ../../.env
+  - path: compose.debezium.yaml
+    env_file: ../../.env
+  - path: compose.simulator.yaml
+    env_file: ../../.env
+  - path: compose.lakehouse.yaml
+    env_file: ../../.env
+  - path: compose.iceberg-sink.yaml
+    env_file: ../../.env

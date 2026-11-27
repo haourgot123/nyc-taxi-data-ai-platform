@@ -1,0 +1,25 @@
+{
+  "connector.class": "org.apache.iceberg.connect.IcebergSinkConnector",
+  "tasks.max": "1",
+  "topics": "cdc.public.trips,cdc.public.taxi_zones",
+
+  "transforms": "debezium",
+  "transforms.debezium.type": "org.apache.iceberg.connect.transforms.DebeziumTransform",
+  "transforms.debezium.cdc.target.pattern": "bronze.{table}",
+
+  "iceberg.tables.dynamic-enabled": "true",
+  "iceberg.tables.route-field": "_cdc.target",
+  "iceberg.tables.auto-create-enabled": "true",
+  "iceberg.tables.evolve-schema-enabled": "true",
+  "iceberg.table.bronze.trips.partition-by": "days(pickup_datetime)",
+
+  "iceberg.catalog.type": "rest",
+  "iceberg.catalog.uri": "http://iceberg-rest:8181",
+  "iceberg.catalog.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
+  "iceberg.catalog.s3.access-key-id": "${AWS_ACCESS_KEY_ID}",
+  "iceberg.catalog.s3.secret-access-key": "${AWS_SECRET_ACCESS_KEY}",
+  "iceberg.catalog.client.region": "${AWS_REGION}",
+
+  "iceberg.control.commit.interval-ms": "60000",
+  "iceberg.control.commit.threads": "1"
+}

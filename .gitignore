@@ -1,0 +1,27 @@
+# Secrets / local config (copy .env.example to .env)
+.env
+.env.*
+!.env.example
+
+# Downloaded datasets
+data/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+
+# Archify render receipts
+.archify/
+docs/**/.archify-review-*/
+docs/**/*.finalize*.json
+docs/**/*.browser-check.json
+docs/**/*.delivery.json
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

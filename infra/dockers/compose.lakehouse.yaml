@@ -1,0 +1,29 @@
+---
+services:
+  # Iceberg REST catalog: tracks which metadata file is current for each table.
+  # Table data/metadata files live in an AWS S3 bucket; catalog state lives in a
+  # SQLite file on a named volume (survives restarts).
+  iceberg-rest:
+    image: apache/iceberg-rest-fixture:${ICEBERG_VERSION}
+    container_name: iceberg-rest
+    ports:
+      - "${ICEBERG_REST_PORT}:8181"
+    environment:
+      # CATALOG_* env vars map to catalog properties: "__" -> "-", "_" -> "."
+      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
+      # WAL + busy_timeout: concurrent table commits wait for the SQLite lock
+      # instead of failing with SQLITE_BUSY
+      CATALOG_URI: jdbc:sqlite:/home/iceberg/catalog.db?journal_mode=WAL&busy_timeout=30000
+      CATALOG_JDBC_STRICT__MODE: "true"
+      CATALOG_WAREHOUSE: s3://${LAKEHOUSE_BUCKET}/warehouse
+      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
+      # Credentials of the IAM user scoped to the lakehouse bucket (from .env)
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION}
+    volumes:
+      # Mounted on the iceberg user's home so the volume inherits its ownership
+      - iceberg_catalog:/home/iceberg
+
+volumes:
+  iceberg_catalog:

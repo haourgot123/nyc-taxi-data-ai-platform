@@ -1,0 +1,48 @@
+---
+services:
+  # Dedicated Kafka Connect worker that writes CDC topics into Iceberg (Bronze).
+  # Kept separate from the Debezium worker so sink failures never affect CDC capture.
+  iceberg-sink:
+    build:
+      context: ../images/iceberg-sink
+      args:
+        CONFLUENT_VERSION: ${CONFLUENT_VERSION}
+        ICEBERG_VERSION: ${ICEBERG_VERSION}
+    image: nyc-taxi/iceberg-sink:${ICEBERG_VERSION}
+    container_name: iceberg-sink
+    depends_on:
+      broker:
+        condition: service_healthy
+      iceberg-rest:
+        condition: service_healthy
+    ports:
+      - "${ICEBERG_SINK_PORT}:8083"
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: broker:29092
+      CONNECT_REST_ADVERTISED_HOST_NAME: iceberg-sink
+      # Own group + storage topics: must not collide with the Debezium worker
+      CONNECT_GROUP_ID: iceberg-sink
+      CONNECT_CONFIG_STORAGE_TOPIC: iceberg_sink_configs
+      CONNECT_OFFSET_STORAGE_TOPIC: iceberg_sink_offsets
+      CONNECT_STATUS_STORAGE_TOPIC: iceberg_sink_status
+      # Single broker: internal topics with 1 replica
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
+      # Debezium writes JSON with an embedded schema, so read it the same way
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+      # When topics are idle, Connect calls the task only once per flush interval
+      # (default 60s). The Iceberg worker answers START_COMMIT during those calls and the
+      # coordinator waits only 30s, so a long interval makes idle-time commits time out.
+      # Iceberg tracks offsets itself, so a shorter interval is safe.
+      CONNECT_OFFSET_FLUSH_INTERVAL_MS: 10000
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://localhost:8083/connectors']
+      start_period: 30s
+      interval: 10s
+      timeout: 5s
+      retries: 10

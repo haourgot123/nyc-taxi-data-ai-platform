@@ -1,0 +1,22 @@
+---
+services:
+  # Simulated taxi app: replays NYC Yellow Taxi trips into the CDC source DB
+  simulator:
+    build: ../../simulator
+    container_name: simulator
+    # Opt-in: start with `docker compose --profile simulator up simulator`
+    profiles: ["simulator"]
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      POSTGRES_HOST: postgresql   # service name on the compose network
+      POSTGRES_PORT: 5432         # container port, not the host mapping
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      SIMULATOR_MONTHS: ${SIMULATOR_MONTHS}
+      SIMULATOR_SPEED: ${SIMULATOR_SPEED}
+    volumes:
+      # Share downloaded parquet files with host runs
+      - ../../data:/data
