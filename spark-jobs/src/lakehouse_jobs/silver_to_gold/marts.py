@@ -4,6 +4,8 @@ Conventions:
 * `trip_date` / `trip_hour` come from the pickup time (NYC local time), except dropoff
   counts in the demand mart, which use the dropoff time.
 * Measures are additive (sums and counts) so dashboards can roll them up correctly.
+* Refund/void rows (`is_adjustment`) mirror an earlier trip with negative amounts:
+  money sums include them (net revenue); counts, distance and duration skip them.
 """
 
 from pyspark.sql import Column, DataFrame
@@ -30,16 +32,32 @@ def with_day_attrs(df: DataFrame) -> DataFrame:
     return df.withColumn("day_of_week", iso_dow).withColumn("is_weekend", iso_dow >= 6)
 
 
+def _is_trip() -> Column:
+    """True for real trips, false for refund/void adjustment rows."""
+    return ~F.coalesce(F.col("is_adjustment"), F.lit(False))
+
+
 def _money(col: str) -> Column:
+    """Net money sum: adjustment rows (negative) are included on purpose."""
     return F.sum(F.coalesce(F.col(col), F.lit(0))).cast(MONEY_SUM)
 
 
 def _dsum(col: str) -> Column:
-    return F.round(F.sum(col), 2).cast("double")
+    """Sum of an operational metric (distance, duration) over real trips only."""
+    return F.round(F.sum(F.when(_is_trip(), F.col(col))), 2).cast("double")
 
 
 def _count_if(cond: Column) -> Column:
-    return F.sum(F.when(cond, 1).otherwise(0)).cast("long")
+    """Number of real trips matching `cond`."""
+    return F.sum(F.when(cond & _is_trip(), 1).otherwise(0)).cast("long")
+
+
+def _trip_count() -> Column:
+    return _count_if(F.lit(True))
+
+
+def _refund_count() -> Column:
+    return F.sum(F.when(_is_trip(), 0).otherwise(1)).cast("long")
 
 
 def _label(mapping: dict, col: str) -> Column:
@@ -59,8 +77,8 @@ def kpi_daily(trips: DataFrame, quarantine: DataFrame) -> DataFrame:
         with_time_attrs(trips)
         .groupBy("trip_date")
         .agg(
-            F.count("*").alias("trip_count"),
-            F.sum("passenger_count").cast("long").alias("passenger_sum"),
+            _trip_count().alias("trip_count"),
+            F.sum(F.when(_is_trip(), F.col("passenger_count"))).cast("long").alias("passenger_sum"),
             _dsum("trip_distance").alias("distance_sum"),
             _dsum("trip_duration_min").alias("duration_min_sum"),
             _money("fare_amount").alias("fare_sum"),
@@ -69,7 +87,14 @@ def kpi_daily(trips: DataFrame, quarantine: DataFrame) -> DataFrame:
             _count_if(F.col("payment_type") == ref.CARD_PAYMENT).alias("card_trip_count"),
             _count_if(F.col("payment_type") == ref.CASH_PAYMENT).alias("cash_trip_count"),
             _count_if(_is_airport_trip()).alias("airport_trip_count"),
-            F.countDistinct("pu_location_id").alias("active_pickup_zones"),
+            F.countDistinct(F.when(_is_trip(), F.col("pu_location_id"))).alias(
+                "active_pickup_zones"
+            ),
+            _refund_count().alias("refund_count"),
+            # 0 (not null) on days without refunds
+            F.coalesce(F.sum(F.when(~_is_trip(), F.col("total_amount"))), F.lit(0))
+            .cast(MONEY_SUM)
+            .alias("refund_amount_sum"),
         )
     )
     rejected = (
@@ -89,7 +114,7 @@ def demand_zone_hourly(trips: DataFrame, zones: DataFrame) -> DataFrame:
         with_time_attrs(trips, "pickup_datetime")
         .groupBy("trip_date", "trip_hour", F.col("pu_location_id").alias("location_id"))
         .agg(
-            F.count("*").alias("pickups"),
+            _trip_count().alias("pickups"),
             _money("fare_amount").alias("pickup_fare_sum"),
             _dsum("trip_distance").alias("pickup_distance_sum"),
         )
@@ -97,7 +122,7 @@ def demand_zone_hourly(trips: DataFrame, zones: DataFrame) -> DataFrame:
     dropoffs = (
         with_time_attrs(trips, "dropoff_datetime")
         .groupBy("trip_date", "trip_hour", F.col("do_location_id").alias("location_id"))
-        .agg(F.count("*").alias("dropoffs"))
+        .agg(_trip_count().alias("dropoffs"))
     )
     names = zones.select("location_id", "borough", "zone")
     return with_day_attrs(
@@ -123,7 +148,7 @@ def od_flows_daily(trips: DataFrame) -> DataFrame:
             "do_zone",
         )
         .agg(
-            F.count("*").alias("trip_count"),
+            _trip_count().alias("trip_count"),
             _money("fare_amount").alias("fare_sum"),
             _money("total_amount").alias("total_amount_sum"),
             _dsum("trip_distance").alias("distance_sum"),
@@ -159,7 +184,8 @@ def revenue_breakdown_daily(trips: DataFrame) -> DataFrame:
         .withColumn("ratecode_desc", _label(ref.RATECODES, "ratecode_id"))
         .groupBy("trip_date", "payment_type", "payment_type_desc", "ratecode_id", "ratecode_desc")
         .agg(
-            F.count("*").alias("trip_count"),
+            _trip_count().alias("trip_count"),
+            _refund_count().alias("refund_count"),
             *[_money(src).alias(name) for name, src in components.items()],
         )
     )
@@ -176,7 +202,7 @@ def trip_efficiency_hourly(trips: DataFrame) -> DataFrame:
         with_time_attrs(trips)
         .groupBy("trip_date", "trip_hour", "pu_borough")
         .agg(
-            F.count("*").alias("trip_count"),
+            _trip_count().alias("trip_count"),
             _dsum("trip_distance").alias("distance_sum"),
             _dsum("trip_duration_min").alias("duration_min_sum"),
             _money("fare_amount").alias("fare_sum"),
@@ -189,7 +215,7 @@ def trip_efficiency_hourly(trips: DataFrame) -> DataFrame:
             _count_if((dur >= 10) & (dur < 30)).alias("dur_10_30min"),
             _count_if((dur >= 30) & (dur < 60)).alias("dur_30_60min"),
             _count_if(dur >= 60).alias("dur_gt_60min"),
-            F.percentile_approx("trip_duration_min", [0.5, 0.9]).alias("_pct"),
+            F.percentile_approx(F.when(_is_trip(), dur), [0.5, 0.9]).alias("_pct"),
         )
     )
     return (
@@ -218,7 +244,7 @@ def airport_hourly(trips: DataFrame) -> DataFrame:
         )
     )
     return legs.groupBy("trip_date", "trip_hour", "airport_code", "direction").agg(
-        F.count("*").alias("trip_count"),
+        _trip_count().alias("trip_count"),
         _count_if(F.col("ratecode_id") == ref.JFK_FLAT_RATECODE).alias("flat_rate_trip_count"),
         _money("fare_amount").alias("fare_sum"),
         _money("total_amount").alias("total_amount_sum"),
@@ -237,7 +263,7 @@ def tips_payment_daily(trips: DataFrame) -> DataFrame:
         with_time_attrs(trips)
         .groupBy("trip_date", "trip_hour", "pu_borough", "payment_type_desc")
         .agg(
-            F.count("*").alias("trip_count"),
+            _trip_count().alias("trip_count"),
             _count_if(F.col("tip_amount") > 0).alias("tipped_trip_count"),
             _money("fare_amount").alias("fare_sum"),
             _money("tip_amount").alias("tip_sum"),
@@ -252,7 +278,7 @@ def vendor_daily(trips: DataFrame) -> DataFrame:
         .withColumn("vendor_name", _label(ref.VENDORS, "vendor_id"))
         .groupBy("trip_date", "vendor_id", "vendor_name")
         .agg(
-            F.count("*").alias("trip_count"),
+            _trip_count().alias("trip_count"),
             _count_if(F.col("store_and_fwd")).alias("store_and_fwd_count"),
             _money("total_amount").alias("total_amount_sum"),
             _dsum("trip_distance").alias("distance_sum"),

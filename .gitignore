@@ -13,6 +13,18 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 *.egg-info/
+build/
+dist/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# Spark local runs (outside Docker) and JVM heap dumps (Trino/Spark/Kafka Connect)
+spark-warehouse/
+metastore_db/
+derby.log
+*.hprof
+*.log
 
 # Archify render receipts
 .archify/

@@ -97,17 +97,39 @@ def test_each_rule_is_reported(spark):
     assert _reasons(spark, dropoff_datetime=PICKUP) == ["dropoff_not_after_pickup"]
     assert _reasons(spark, dropoff_datetime=datetime(2024, 1, 2, 9, 0)) == ["duration_over_24h"]
     assert _reasons(spark, trip_distance=-1.0) == ["negative_distance"]
-    assert _reasons(spark, trip_distance=312722.3) == ["distance_over_200mi"]
+    # 28,339 miles in 15.5 minutes: broken odometer
+    assert _reasons(spark, trip_distance=28339.6) == ["speed_over_80mph"]
     assert _reasons(spark, passenger_count=12) == ["invalid_passenger_count"]
     assert _reasons(spark, pu_location_id=999) == ["unknown_pickup_location"]
     assert _reasons(spark, do_location_id=0) == ["unknown_dropoff_location"]
 
 
+def test_long_genuine_trip_is_kept(spark):
+    # 233 miles in ~3h39m (~64 mph): a real out-of-town ride, not an error
+    assert (
+        _reasons(spark, trip_distance=233.25, dropoff_datetime=datetime(2024, 1, 1, 11, 39)) == []
+    )
+
+
 def test_multiple_failures_are_all_listed(spark):
-    assert _reasons(spark, fare_amount=-5.0, total_amount=-5.0) == [
-        "negative_fare",
-        "negative_total",
+    assert _reasons(spark, passenger_count=12, pu_location_id=999) == [
+        "invalid_passenger_count",
+        "unknown_pickup_location",
     ]
+
+
+def test_negative_amounts_are_kept_as_adjustments(spark):
+    df = tf.standardize_trips(
+        bronze_df(
+            spark,
+            [bronze_row(trip_id=1, fare_amount=-21.25, total_amount=-25.0), bronze_row(trip_id=2)],
+        )
+    )
+    out = {r["trip_id"]: r for r in tf.add_reject_reasons(df).collect()}
+    # Refunds are not data errors: no reject reason, just flagged
+    assert out[1]["reject_reasons"] == []
+    assert out[1]["is_adjustment"] is True
+    assert out[2]["is_adjustment"] is False
 
 
 def test_nulls_do_not_fail_rules(spark):

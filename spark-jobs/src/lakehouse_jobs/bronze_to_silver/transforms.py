@@ -21,7 +21,9 @@ PAYMENT_TYPES = {
 }
 
 MAX_DURATION_MIN = 24 * 60
-MAX_DISTANCE_MILES = 200
+# Faster than this on NYC roads means a broken odometer/GPS reading, not a real trip.
+# A speed rule (instead of a distance cap) keeps genuine long-distance trips.
+MAX_SPEED_MPH = 80
 VALID_LOCATION_RANGE = (1, 265)
 
 
@@ -60,6 +62,11 @@ def standardize_trips(df: DataFrame) -> DataFrame:
         "do_location_id",
         "payment_type",
         *[F.col(c).cast("decimal(10,2)").alias(c) for c in MONEY_COLUMNS],
+        # Negative amounts are refunds/voids that cancel an earlier charge: they are kept
+        # (so revenue can be netted) but flagged so trip counts can exclude them
+        F.coalesce((F.col("fare_amount") < 0) | (F.col("total_amount") < 0), F.lit(False)).alias(
+            "is_adjustment"
+        ),
         F.col("_cdc.op").alias("_cdc_op"),
         F.col("_cdc.offset").alias("_bronze_offset"),
         F.col("_cdc.ts").alias("_bronze_ts"),
@@ -77,13 +84,15 @@ def add_reject_reasons(df: DataFrame) -> DataFrame:
     A null in a checked column does not fail the rule; it only fails when the value is
     present and out of range.
     """
+    # Average speed; null when the duration is not positive (covered by its own rule)
+    speed_mph = F.col("trip_distance") / F.when(
+        F.col("trip_duration_min") > 0, F.col("trip_duration_min") / 60.0
+    )
     rules = {
         "dropoff_not_after_pickup": F.col("dropoff_datetime") <= F.col("pickup_datetime"),
         "duration_over_24h": F.col("trip_duration_min") > MAX_DURATION_MIN,
         "negative_distance": F.col("trip_distance") < 0,
-        "distance_over_200mi": F.col("trip_distance") > MAX_DISTANCE_MILES,
-        "negative_fare": F.col("fare_amount") < 0,
-        "negative_total": F.col("total_amount") < 0,
+        "speed_over_80mph": speed_mph > MAX_SPEED_MPH,
         "invalid_passenger_count": ~F.col("passenger_count").between(0, 9),
         "unknown_pickup_location": _location_invalid("pu_location_id"),
         "unknown_dropoff_location": _location_invalid("do_location_id"),

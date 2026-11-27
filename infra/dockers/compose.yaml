@@ -19,3 +19,5 @@ include:
     env_file: ../../.env
   - path: compose.spark.yaml
     env_file: ../../.env
+  - path: compose.trino.yaml
+    env_file: ../../.env

@@ -4,7 +4,8 @@ SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 
 .PHONY: cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
-        spark-build spark-test spark-silver spark-gold spark-all
+        spark-build spark-test spark-silver spark-gold spark-all \
+        trino-cli trino-query
 
 # Register (or update) the Debezium Postgres CDC connector
 cdc-connector:
@@ -45,3 +46,13 @@ spark-gold:
 
 spark-all:
 	$(SPARK_RUN) all $(ARGS)
+
+# ----- Trino (read-only SQL over the lakehouse) -----
+# Interactive shell, e.g. SELECT * FROM gold.mart_kpi_daily;
+trino-cli:
+	docker exec -it trino trino --catalog lakehouse
+
+# One-off query: make trino-query Q="SHOW TABLES FROM gold"
+trino-query:
+	@docker exec trino trino --catalog lakehouse --output-format ALIGNED --execute "$(Q)" 2>&1 \
+		| grep -vE "jline|Unable to create a system terminal"

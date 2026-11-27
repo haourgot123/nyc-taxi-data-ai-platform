@@ -87,6 +87,8 @@ SILVER_TRIPS_SCHEMA = T.StructType(
         ("payment_type_desc", T.StringType()),
     )
     + _MONEY_FIELDS
+    # True for refund/void rows (negative amounts) that cancel an earlier charge
+    + _fields(("is_adjustment", T.BooleanType()))
     + _LINEAGE_FIELDS
 )
 
@@ -105,6 +107,8 @@ SILVER_TRIPS_QUARANTINE_SCHEMA = T.StructType(
 # ---------- Gold ----------
 # Marts store additive measures only (sums and counts) so BI tools can roll them up to
 # any period correctly; ratios such as averages are computed as SUM(x_sum) / SUM(count).
+# Money sums are NET (refund rows included); counts, distance and duration only cover
+# real trips (refund rows mirror an earlier trip and would double count).
 _DAY = _fields(("trip_date", T.DateType()))
 _HOUR = _fields(("trip_hour", T.IntegerType()))
 _MONEY_SUM = T.DecimalType(16, 2)
@@ -163,7 +167,10 @@ GOLD_KPI_DAILY_SCHEMA = T.StructType(
         "airport_trip_count",
         "active_pickup_zones",
         "quarantine_count",
+        "refund_count",
     )
+    # Refunds/voids (negative); money sums above are already net of them
+    + _sums("refund_amount_sum")
     # Newest Silver change reflected in this day; max over all rows = Gold watermark
     + _fields(("_silver_processed_at", T.TimestampType()))
 )
@@ -206,7 +213,7 @@ GOLD_REVENUE_BREAKDOWN_DAILY_SCHEMA = T.StructType(
         ("ratecode_id", T.IntegerType()),
         ("ratecode_desc", T.StringType()),
     )
-    + _longs("trip_count")
+    + _longs("trip_count", "refund_count")
     + _sums(
         "fare_sum",
         "extra_sum",
