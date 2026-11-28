@@ -14,20 +14,32 @@ from lakehouse_jobs import ddl
 from lakehouse_jobs.silver_to_gold.reference import AIRPORTS
 
 
+def _read_seed(name: str) -> List[dict]:
+    """Seeds shipped with the package, built by scripts/build_zone_centroids.py."""
+    raw = pkgutil.get_data("lakehouse_jobs", f"seeds/{name}").decode()
+    return list(csv.DictReader(io.StringIO(raw)))
+
+
 def load_zone_centroids(spark: SparkSession) -> DataFrame:
-    """Zone centroids (WGS84) shipped with the package, built by scripts/build_zone_centroids.py."""
-    raw = pkgutil.get_data("lakehouse_jobs", "seeds/taxi_zone_centroids.csv").decode()
+    """Zone centroids (WGS84) for bubble and arc maps."""
     rows = [
         (int(r["location_id"]), float(r["lat"]), float(r["lon"]))
-        for r in csv.DictReader(io.StringIO(raw))
+        for r in _read_seed("taxi_zone_centroids.csv")
     ]
     return spark.createDataFrame(rows, "location_id INT, lat DOUBLE, lon DOUBLE")
 
 
-def build_dim_zone(zones: DataFrame, centroids: DataFrame) -> DataFrame:
+def load_zone_boundaries(spark: SparkSession) -> DataFrame:
+    """Simplified zone outlines (JSON [lon, lat] arrays) for polygon maps."""
+    rows = [(int(r["location_id"]), r["boundary"]) for r in _read_seed("taxi_zone_boundaries.csv")]
+    return spark.createDataFrame(rows, "location_id INT, boundary STRING")
+
+
+def build_dim_zone(zones: DataFrame, centroids: DataFrame, boundaries: DataFrame) -> DataFrame:
     airport_map = F.create_map(*[F.lit(x) for kv in AIRPORTS.items() for x in kv])
     return (
         zones.join(centroids, "location_id", "left")
+        .join(boundaries, "location_id", "left")
         .withColumn("airport_code", airport_map[F.col("location_id")])
         .withColumn("is_airport", F.col("airport_code").isNotNull())
         .select(*ddl.GOLD_DIM_ZONE_SCHEMA.fieldNames())

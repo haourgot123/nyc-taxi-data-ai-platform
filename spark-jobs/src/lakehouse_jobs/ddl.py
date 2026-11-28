@@ -136,6 +136,8 @@ GOLD_DIM_ZONE_SCHEMA = T.StructType(
         ("airport_code", T.StringType()),
         ("lat", T.DoubleType()),
         ("lon", T.DoubleType()),
+        # JSON array of [lon, lat] points (outer ring) for polygon maps
+        ("boundary", T.StringType()),
     )
 )
 

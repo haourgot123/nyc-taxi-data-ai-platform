@@ -20,9 +20,9 @@ def _watermark(spark: SparkSession):
 
 def _refresh_dims(spark: SparkSession, trips: DataFrame) -> None:
     zones = spark.table(ddl.SILVER_TAXI_ZONES)
-    dims.build_dim_zone(zones, dims.load_zone_centroids(spark)).writeTo(
-        ddl.GOLD_DIM_ZONE
-    ).overwrite(F.lit(True))
+    dims.build_dim_zone(
+        zones, dims.load_zone_centroids(spark), dims.load_zone_boundaries(spark)
+    ).writeTo(ddl.GOLD_DIM_ZONE).overwrite(F.lit(True))
 
     bounds = trips.agg(
         F.min(F.to_date("pickup_datetime")).alias("lo"),

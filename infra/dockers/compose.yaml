@@ -21,3 +21,5 @@ include:
     env_file: ../../.env
   - path: compose.trino.yaml
     env_file: ../../.env
+  - path: compose.superset.yaml
+    env_file: ../../.env

@@ -5,7 +5,7 @@ SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 .PHONY: cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
-        trino-cli trino-query
+        trino-cli trino-query superset-bootstrap
 
 # Register (or update) the Debezium Postgres CDC connector
 cdc-connector:
@@ -56,3 +56,8 @@ trino-cli:
 trino-query:
 	@docker exec trino trino --catalog lakehouse --output-format ALIGNED --execute "$(Q)" 2>&1 \
 		| grep -vE "jline|Unable to create a system terminal"
+
+# ----- Superset (BI) -----
+# Create/update the Trino connection, datasets, charts and dashboards (idempotent)
+superset-bootstrap:
+	docker exec superset python /app/bootstrap/bootstrap.py
