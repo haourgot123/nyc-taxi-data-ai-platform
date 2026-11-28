@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run a lakehouse job with spark-submit in local mode.
-# Usage: run-job.sh <bronze_to_silver|silver_to_gold|all> [--full-refresh]
+# Usage: run-job.sh <bronze_to_silver|silver_to_gold|all|maintenance> [--full-refresh]
 #        run-job.sh test   # run the unit tests
 set -euo pipefail
 

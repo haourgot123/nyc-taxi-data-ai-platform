@@ -1,0 +1,126 @@
+---
+# Airflow 3 with LocalExecutor: tasks run as subprocesses of the scheduler,
+# so no Celery workers / Redis are needed on a single machine.
+x-airflow: &airflow-common
+  build:
+    context: ../images/airflow
+    args:
+      AIRFLOW_VERSION: ${AIRFLOW_VERSION}
+  image: nyc-taxi/airflow:${AIRFLOW_VERSION}
+  # uid 50000 (airflow), gid 0: lets the scheduler use the Docker socket
+  user: "50000:0"
+  environment: &airflow-env
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/airflow
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    # New DAGs start scheduling right away (they are idempotent)
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_SECRET_KEY}
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_SECRET_KEY}
+    # Airflow 3 task runners report back through the API server
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Read-only Trino connection used by the data quality checks.
+    # TrinoHook reads the catalog from the `catalog` extra (URI query), not the path
+    AIRFLOW_CONN_TRINO_LAKEHOUSE: trino://airflow@trino:8080/?catalog=lakehouse
+    # Passed to the Spark job containers started by DockerOperator
+    SPARK_JOBS_IMAGE: nyc-taxi/spark-jobs:${SPARK_VERSION}
+    SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
+    COMPOSE_NETWORK: nyc-taxi_default
+    AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+    AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+    AWS_REGION: ${AWS_REGION}
+  volumes:
+    - ../../orchestration/dags:/opt/airflow/dags:ro
+    - airflow_logs:/opt/airflow/logs
+
+services:
+  airflow-db:
+    image: postgres:16
+    container_name: airflow-db
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U airflow -d airflow']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - airflow_db_data:/var/lib/postgresql/data
+
+  # Migrations + admin user + the "spark" pool, then exits
+  airflow-init:
+    <<: *airflow-common
+    container_name: airflow-init
+    restart: "no"
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        set -e
+        airflow db migrate
+        airflow users create --role Admin \
+          --username "$${AIRFLOW_ADMIN_USER}" --password "$${AIRFLOW_ADMIN_PASSWORD}" \
+          --firstname Admin --lastname User --email admin@example.com || true
+        # One slot: Spark jobs never run concurrently (memory + Iceberg commit conflicts)
+        airflow pools set spark 1 "Spark jobs, one at a time"
+    environment:
+      <<: *airflow-env
+      AIRFLOW_ADMIN_USER: ${AIRFLOW_ADMIN_USER}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD}
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  # Web UI + REST API + task execution API
+  airflow-apiserver:
+    <<: *airflow-common
+    container_name: airflow-apiserver
+    command: api-server
+    ports:
+      - "${AIRFLOW_PORT}:8080"
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://localhost:8080/api/v2/version']
+      start_period: 30s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    container_name: airflow-scheduler
+    command: scheduler
+    volumes:
+      - ../../orchestration/dags:/opt/airflow/dags:ro
+      - airflow_logs:/opt/airflow/logs
+      # DockerOperator starts the Spark job containers through the host Docker daemon
+      - /var/run/docker.sock:/var/run/docker.sock
+    healthcheck:
+      test: ['CMD', 'curl', '-sf', 'http://localhost:8974/health']
+      start_period: 30s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # Parses DAG files (separate process in Airflow 3)
+  airflow-dag-processor:
+    <<: *airflow-common
+    container_name: airflow-dag-processor
+    command: dag-processor
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  airflow_db_data:
+  airflow_logs:

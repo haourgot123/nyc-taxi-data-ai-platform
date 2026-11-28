@@ -5,12 +5,15 @@ import logging
 
 from lakehouse_jobs.bronze_to_silver import job as bronze_to_silver
 from lakehouse_jobs.common.spark import build_spark
+from lakehouse_jobs.maintenance import job as maintenance
 from lakehouse_jobs.silver_to_gold import job as silver_to_gold
 
 JOBS = {
     "bronze_to_silver": [bronze_to_silver],
     "silver_to_gold": [silver_to_gold],
     "all": [bronze_to_silver, silver_to_gold],
+    # Iceberg compaction + snapshot/orphan cleanup (daily, see orchestration/dags)
+    "maintenance": [maintenance],
 }
 
 

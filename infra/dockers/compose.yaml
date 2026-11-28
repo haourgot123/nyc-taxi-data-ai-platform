@@ -23,3 +23,5 @@ include:
     env_file: ../../.env
   - path: compose.superset.yaml
     env_file: ../../.env
+  - path: compose.airflow.yaml
+    env_file: ../../.env

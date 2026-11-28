@@ -5,7 +5,7 @@ SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 .PHONY: cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
-        trino-cli trino-query superset-bootstrap
+        trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger
 
 # Register (or update) the Debezium Postgres CDC connector
 cdc-connector:
@@ -61,3 +61,13 @@ trino-query:
 # Create/update the Trino connection, datasets, charts and dashboards (idempotent)
 superset-bootstrap:
 	docker exec superset python /app/bootstrap/bootstrap.py
+
+# ----- Airflow (orchestration) -----
+# List DAGs and any DAG import errors
+airflow-dags:
+	@docker exec airflow-scheduler airflow dags list
+	@docker exec airflow-scheduler airflow dags list-import-errors
+
+# Trigger a DAG run now: make airflow-trigger DAG=lakehouse_refresh
+airflow-trigger:
+	docker exec airflow-scheduler airflow dags trigger $(DAG)
