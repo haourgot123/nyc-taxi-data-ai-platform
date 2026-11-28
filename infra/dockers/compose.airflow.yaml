@@ -24,6 +24,12 @@ x-airflow: &airflow-common
     # Airflow 3 task runners report back through the API server
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # DAG / task / scheduler metrics as StatsD, turned into Prometheus metrics by
+    # statsd-exporter (mapping in infra/configs/prometheus/statsd-mapping.yml)
+    AIRFLOW__METRICS__STATSD_ON: "True"
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: "9125"
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
     # Read-only Trino connection used by the data quality checks.
     # TrinoHook reads the catalog from the `catalog` extra (URI query), not the path
     AIRFLOW_CONN_TRINO_LAKEHOUSE: trino://airflow@trino:8080/?catalog=lakehouse

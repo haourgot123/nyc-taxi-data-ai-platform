@@ -1,0 +1,191 @@
+# Alert rules. Until Alertmanager is wired (Telegram), firing alerts are visible in
+# Prometheus (/alerts) and on the Grafana "Platform overview" dashboard.
+# severity: critical = data stops flowing or will be lost; warning = needs a look.
+groups:
+  - name: availability
+    rules:
+      - alert: TargetDown
+        expr: up == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.job }} ({{ $labels.instance }}) is not answering metrics scrapes"
+
+      - alert: ContainerOOMKilled
+        expr: increase(container_oom_events_total{container_label_com_docker_compose_project="nyc-taxi"}[10m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $labels.name }} was OOM-killed in the last 10 minutes"
+
+      # Compose labels exclude the throwaway Spark job containers
+      - alert: ContainerRestarting
+        expr: changes(container_start_time_seconds{container_label_com_docker_compose_project="nyc-taxi"}[15m]) >= 2
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.name }} restarted {{ $value }} times in 15 minutes"
+
+  - name: cdc
+    rules:
+      - alert: ConnectorTaskFailed
+        expr: kafka_connect_connector_tasks{state="failed"} > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Connector {{ $labels.connector }} has a FAILED task"
+          description: "Check `make cdc-connector-status` / `make iceberg-sink-status`; restart the task after fixing the cause."
+
+      - alert: ConnectorNotRunning
+        expr: sum by (connector) (kafka_connect_connector_tasks{state="running"}) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Connector {{ $labels.connector }} has no running task"
+
+      - alert: DebeziumDisconnected
+        expr: debezium_postgres_connected{context="streaming"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Debezium lost its streaming connection to Postgres"
+
+      - alert: DebeziumBehindSource
+        expr: debezium_postgres_millisecondsbehindsource{context="streaming"} > 300000
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Debezium is {{ $value | humanizeDuration }} behind Postgres"
+
+      # WAL kept for the slot; Postgres invalidates the slot at max_slot_wal_keep_size (8GB)
+      - alert: ReplicationSlotLagHigh
+        expr: pg_replication_slots_pg_wal_lsn_diff{slot_name="debezium_cdc"} > 2 * 1024 * 1024 * 1024
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Replication slot retains {{ $value | humanize1024 }}B of WAL (slot is dropped at 8GB)"
+
+      - alert: ReplicationSlotInactive
+        expr: pg_replication_slots_slot_is_active{slot_name="debezium_cdc"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nobody is reading the Debezium replication slot: WAL is piling up"
+
+  - name: lakehouse
+    rules:
+      # The sink commits to Iceberg every 5 minutes and each commit brings the lag
+      # close to 0. Lag that never drops in 15 minutes means commits have stopped.
+      - alert: IcebergSinkNotCommitting
+        expr: min_over_time(kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}[15m]) > 5000
+        labels:
+          severity: critical
+        annotations:
+          summary: "Iceberg sink has not committed to Bronze for 15 minutes (lag {{ $value }})"
+
+      - alert: LakekeeperServerErrors
+        expr: sum(rate(axum_http_requests_total{job="lakekeeper", status=~"5.."}[5m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lakekeeper is returning 5xx responses"
+
+      - alert: TrinoQueriesFailing
+        expr: increase(trino_execution_name_QueryManager_InternalFailures[15m]) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: "Trino had internal query failures in the last 15 minutes"
+
+  - name: airflow
+    rules:
+      - alert: AirflowSchedulerStalled
+        expr: rate(airflow_scheduler_heartbeat_total[5m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Airflow scheduler heartbeat stopped"
+
+      - alert: AirflowDagImportErrors
+        expr: airflow_dag_import_errors > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} DAG file(s) fail to import"
+
+      # A counter series that appears for the first time is invisible to increase(),
+      # so "new in the window" (X unless X offset w) is checked too: the first failure
+      # after an exporter restart still alerts.
+      - alert: AirflowDagRunFailed
+        expr: |
+          (increase(airflow_dagrun_duration_seconds_count{state="failed"}[30m]) > 0)
+          or (airflow_dagrun_duration_seconds_count{state="failed"}
+              unless airflow_dagrun_duration_seconds_count{state="failed"} offset 30m)
+        labels:
+          severity: warning
+        annotations:
+          summary: "DAG {{ $labels.dag_id }} had a failed run in the last 30 minutes"
+
+      - alert: AirflowTaskFailed
+        expr: |
+          (increase(airflow_ti_failures_total[30m]) > 0)
+          or (airflow_ti_failures_total unless airflow_ti_failures_total offset 30m)
+        labels:
+          severity: warning
+        annotations:
+          summary: "An Airflow task failed in the last 30 minutes (see the Airflow UI)"
+
+      # lakehouse_refresh runs every 30 minutes: 2h without a successful run means
+      # Silver/Gold (and the dashboards) are going stale. Only evaluated once the
+      # series is older than 2h, or when it never appeared in 2h of exporter uptime.
+      - alert: LakehouseRefreshStale
+        expr: |
+          (
+            sum(increase(airflow_dagrun_duration_seconds_count{dag_id="lakehouse_refresh", state="success"}[2h])) == 0
+            and on() count(airflow_dagrun_duration_seconds_count{dag_id="lakehouse_refresh", state="success"} offset 2h) > 0
+          )
+          or (
+            absent(airflow_dagrun_duration_seconds_count{dag_id="lakehouse_refresh", state="success"})
+            and on() (time() - process_start_time_seconds{job="airflow"}) > 7200
+          )
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "lakehouse_refresh has not succeeded in 2 hours"
+
+  - name: resources
+    rules:
+      - alert: JvmHeapNearMax
+        expr: jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.9
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.instance }} heap above 90% for 15 minutes"
+
+      - alert: DockerDiskAlmostFull
+        expr: node_filesystem_avail_bytes{mountpoint="/var/lib/docker"} / node_filesystem_size_bytes{mountpoint="/var/lib/docker"} < 0.15
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Docker disk has only {{ $value | humanizePercentage }} free"
+
+      - alert: KafkaOfflinePartitions
+        expr: kafka_controller_kafkacontroller_offlinepartitionscount > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} Kafka partition(s) have no leader"

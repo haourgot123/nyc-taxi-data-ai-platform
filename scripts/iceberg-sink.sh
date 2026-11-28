@@ -40,7 +40,8 @@ wait_for() {
 }
 
 create_control_topic() {
-  docker exec broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
+  # KAFKA_OPTS cleared: the broker's JMX agent setting must not apply to the CLI
+  docker exec -e KAFKA_OPTS= broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
     --create --if-not-exists --topic "$CONTROL_TOPIC" --partitions 1 \
     --replication-factor "${KAFKA_REPLICATION_FACTOR:-1}" >/dev/null
   echo "Control topic '$CONTROL_TOPIC' ready"

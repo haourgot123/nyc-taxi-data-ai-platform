@@ -1,0 +1,146 @@
+---
+# Metrics and dashboards: Prometheus scrapes every component (configs in
+# infra/configs/prometheus), Grafana shows the provisioned dashboards
+# (infra/configs/grafana). Exporters translate components without a native
+# Prometheus endpoint.
+services:
+  prometheus:
+    image: prom/prometheus:${PROMETHEUS_VERSION}
+    container_name: prometheus
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # Keep 15 days, but never more than 5GB on disk
+      - --storage.tsdb.retention.time=15d
+      - --storage.tsdb.retention.size=5GB
+      # POST /-/reload re-reads the config and rules without a restart
+      - --web.enable-lifecycle
+    ports:
+      - "${PROMETHEUS_PORT}:9090"
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:9090/-/healthy']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      - ../configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../configs/prometheus/rules:/etc/prometheus/rules:ro
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:${GRAFANA_VERSION}
+    container_name: grafana
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    ports:
+      - "${GRAFANA_PORT}:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      # Land on the platform overview after login
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/platform-overview.json
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:3000/api/health']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    volumes:
+      # Only the provisioning types in use (Grafana errors on empty mounted dirs otherwise)
+      - ../configs/grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ../configs/grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ../configs/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+
+  # Per-container CPU / memory / network / OOM kills, read from the Docker host
+  cadvisor:
+    # Newer GitHub releases are not published as images; gcr.io has the latest image
+    image: gcr.io/cadvisor/cadvisor:${CADVISOR_VERSION}
+    container_name: cadvisor
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    privileged: true
+    devices:
+      - /dev/kmsg
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      # Only the metric groups the dashboards use (the rest is expensive)
+      - --disable_metrics=advtcp,cpu_topology,cpuset,disk,diskIO,hugetlb,memory_numa,percpu,perf_event,process,referenced_memory,resctrl,sched,tcp,udp
+      # Compose labels identify platform containers (Spark job containers have none)
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+    volumes:
+      - /:/rootfs:ro
+      # Docker API: maps cgroups to container names and compose labels
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      # The Docker factory also reads container details through containerd
+      - /run/containerd/containerd.sock:/run/containerd/containerd.sock:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+
+  # Docker host (VM) CPU, memory and disk space
+  node-exporter:
+    image: prom/node-exporter:${NODE_EXPORTER_VERSION}
+    container_name: node-exporter
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    pid: host
+    command:
+      - --path.rootfs=/host
+      # Skip pseudo / container filesystems
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($$|/)
+    volumes:
+      - /:/host:ro
+
+  # Consumer group lag from committed offsets: how far Iceberg is behind Kafka
+  kminion:
+    image: redpandadata/kminion:${KMINION_VERSION}
+    container_name: kminion
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      KAFKA_BROKERS: broker:29092
+      MINION_CONSUMERGROUPS_SCRAPEMODE: adminApi
+      # Per-partition lag is enough detail with single-partition topics
+      MINION_CONSUMERGROUPS_GRANULARITY: topic
+
+  # CDC source database, incl. replication slot state (WAL retained for Debezium)
+  postgres-exporter:
+    image: prometheuscommunity/postgres-exporter:${POSTGRES_EXPORTER_VERSION}
+    container_name: postgres-exporter
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      DATA_SOURCE_URI: postgresql:5432/${POSTGRES_DB}?sslmode=disable
+      DATA_SOURCE_USER: ${POSTGRES_USER}
+      DATA_SOURCE_PASS: ${POSTGRES_PASSWORD}
+
+  # Receives Airflow StatsD metrics and exposes them to Prometheus
+  statsd-exporter:
+    image: prom/statsd-exporter:${STATSD_EXPORTER_VERSION}
+    container_name: statsd-exporter
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    command:
+      - --statsd.mapping-config=/etc/statsd/mapping.yml
+    volumes:
+      - ../configs/prometheus/statsd-mapping.yml:/etc/statsd/mapping.yml:ro
+
+volumes:
+  prometheus_data:
+  grafana_data:

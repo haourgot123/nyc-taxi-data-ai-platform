@@ -1,0 +1,12 @@
+# Dashboards as code: every JSON file in infra/configs/grafana/dashboards is loaded
+# into the "NYC Taxi" folder. UI edits are not saved back; change the JSON instead.
+apiVersion: 1
+providers:
+  - name: nyc-taxi
+    folder: NYC Taxi
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

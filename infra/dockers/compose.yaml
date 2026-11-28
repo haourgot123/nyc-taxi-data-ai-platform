@@ -25,3 +25,5 @@ include:
     env_file: ../../.env
   - path: compose.airflow.yaml
     env_file: ../../.env
+  - path: compose.monitoring.yaml
+    env_file: ../../.env

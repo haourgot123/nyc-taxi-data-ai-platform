@@ -38,6 +38,17 @@ RUN mkdir -p /plugins && tar -xzf /tmp/debezium.tar.gz -C /plugins
 
 # ---------- runtime: Confluent Kafka Connect ----------
 FROM confluentinc/cp-kafka-connect:${CONFLUENT_VERSION}
+
+# Prometheus JMX exporter agent (enabled through KAFKA_OPTS in compose, with the rules
+# in infra/configs/prometheus/jmx/kafka-connect.yml)
+ARG JMX_EXPORTER_VERSION=1.7.0
+ARG JMX_EXPORTER_SHA256=0ad843261c567d1924a017d542e14c40f2afff523d940c25ee000742fde4b3a9
+# 755, not 644: --chmod also applies to the created /opt/jmx-exporter directory, which
+# needs the execute bit for the non-root Connect user to reach the jar
+ADD --chmod=755 --checksum=sha256:${JMX_EXPORTER_SHA256} \
+    https://github.com/prometheus/jmx_exporter/releases/download/${JMX_EXPORTER_VERSION}/jmx_prometheus_javaagent-${JMX_EXPORTER_VERSION}.jar \
+    /opt/jmx-exporter/jmx_prometheus_javaagent.jar
+
 COPY --from=iceberg /src/kafka-connect/kafka-connect-runtime/build/install/iceberg-kafka-connect-runtime \
      /usr/share/confluent-hub-components/iceberg-kafka-connect
 COPY --from=debezium /plugins/debezium-connector-postgres \

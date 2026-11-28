@@ -46,6 +46,10 @@ services:
       # coordinator waits only 30s, so a long interval makes idle-time commits time out.
       # Iceberg tracks offsets itself, so a shorter interval is safe.
       CONNECT_OFFSET_FLUSH_INTERVAL_MS: 10000
+      # Prometheus metrics on :9404 (worker, sink consumer and JVM; compose network only)
+      KAFKA_OPTS: "-javaagent:/opt/jmx-exporter/jmx_prometheus_javaagent.jar=9404:/etc/jmx-exporter/kafka-connect.yml"
+    volumes:
+      - ../configs/prometheus/jmx/kafka-connect.yml:/etc/jmx-exporter/kafka-connect.yml:ro
     healthcheck:
       test: ['CMD', 'curl', '-sf', 'http://localhost:8083/connectors']
       start_period: 30s

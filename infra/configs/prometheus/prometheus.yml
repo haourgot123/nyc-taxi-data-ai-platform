@@ -1,0 +1,79 @@
+# Prometheus scrape config for the NYC taxi platform. Every target is reached by its
+# compose service name; the `job` label groups targets by component.
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    platform: nyc-taxi
+
+rule_files:
+  - /etc/prometheus/rules/*.yml
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
+
+  # ---------- Kafka / CDC ----------
+  # JMX exporter agents inside the JVMs (rules in infra/configs/prometheus/jmx)
+  - job_name: kafka-broker
+    static_configs:
+      - targets: ['broker:9404']
+
+  - job_name: kafka-connect
+    static_configs:
+      - targets: ['debezium:9404']
+        labels:
+          worker: debezium
+      - targets: ['iceberg-sink:9404']
+        labels:
+          worker: iceberg-sink
+
+  # Consumer group lag from committed offsets
+  - job_name: kminion
+    static_configs:
+      - targets: ['kminion:8080']
+
+  # CDC source Postgres, incl. the Debezium replication slot
+  - job_name: postgres-cdc
+    static_configs:
+      - targets: ['postgres-exporter:9187']
+
+  # ---------- Lakehouse ----------
+  - job_name: lakekeeper
+    static_configs:
+      - targets: ['lakekeeper:9000']
+
+  # Trino's OpenMetrics endpoint needs a user header; it exposes ~6k series, so only
+  # query and memory metrics are kept
+  - job_name: trino
+    metrics_path: /metrics
+    http_headers:
+      X-Trino-User:
+        values: ['prometheus']
+    static_configs:
+      - targets: ['trino:8080']
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'trino_execution_name_QueryManager_(RunningQueries|QueuedQueries|StartedQueries|CompletedQueries|FailedQueries|UserErrorFailures|InternalFailures|AbandonedQueries|CanceledQueries|ExecutionTime_FiveMinutes.*)|trino_memory_.*'
+        action: keep
+
+  # ---------- Orchestration ----------
+  # Airflow StatsD metrics (mapping in statsd-mapping.yml)
+  - job_name: airflow
+    static_configs:
+      - targets: ['statsd-exporter:9102']
+
+  # ---------- Host / containers ----------
+  - job_name: cadvisor
+    static_configs:
+      - targets: ['cadvisor:8080']
+    metric_relabel_configs:
+      # Drop the per-cgroup series that are not containers (system slices etc.)
+      - source_labels: [name]
+        regex: ''
+        action: drop
+
+  - job_name: node
+    static_configs:
+      - targets: ['node-exporter:9100']

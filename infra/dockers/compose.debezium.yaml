@@ -50,3 +50,7 @@ services:
       # Change events repeat the same values a lot: zstd shrinks them further
       CONNECT_PRODUCER_COMPRESSION_TYPE: zstd
       CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+      # Prometheus metrics on :9404 (worker, Debezium and JVM; compose network only)
+      KAFKA_OPTS: "-javaagent:/opt/jmx-exporter/jmx_prometheus_javaagent.jar=9404:/etc/jmx-exporter/kafka-connect.yml"
+    volumes:
+      - ../configs/prometheus/jmx/kafka-connect.yml:/etc/jmx-exporter/kafka-connect.yml:ro

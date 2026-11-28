@@ -1,0 +1,85 @@
+# JMX exporter rules shared by both Connect workers (debezium, iceberg-sink).
+# Only the beans used by the dashboards and alerts are exported; JVM metrics are
+# added by the agent itself.
+lowercaseOutputName: true
+lowercaseOutputLabelNames: true
+includeObjectNames:
+  - "kafka.connect:type=connect-worker-metrics,*"
+  - "kafka.connect:type=source-task-metrics,*"
+  - "kafka.connect:type=sink-task-metrics,*"
+  - "kafka.connect:type=task-error-metrics,*"
+  - "kafka.consumer:type=consumer-fetch-manager-metrics,*"
+  - "kafka.producer:type=producer-metrics,*"
+  - "debezium.postgres:type=connector-metrics,*"
+rules:
+  # Tasks per connector by state: a failed task shows up as state="failed" > 0
+  - pattern: 'kafka.connect<type=connect-worker-metrics, connector=(.+)><>connector-(running|failed|paused|unassigned|restarting|destroyed)-task-count'
+    name: kafka_connect_connector_tasks
+    type: GAUGE
+    labels:
+      connector: "$1"
+      state: "$2"
+  - pattern: 'kafka.connect<type=connect-worker-metrics><>(connector-count|task-count)'
+    name: kafka_connect_worker_$1
+    type: GAUGE
+  # Source side (Debezium): records polled from Postgres and written to Kafka
+  - pattern: 'kafka.connect<type=source-task-metrics, connector=(.+), task=(.+)><>(source-record-poll-total|source-record-write-total)'
+    name: kafka_connect_$3
+    type: COUNTER
+    labels:
+      connector: "$1"
+      task: "$2"
+  # Sink side (Iceberg): records read from Kafka and handed to the task
+  - pattern: 'kafka.connect<type=sink-task-metrics, connector=(.+), task=(.+)><>(sink-record-read-total|sink-record-send-total)'
+    name: kafka_connect_$3
+    type: COUNTER
+    labels:
+      connector: "$1"
+      task: "$2"
+  - pattern: 'kafka.connect<type=sink-task-metrics, connector=(.+), task=(.+)><>put-batch-avg-time-ms'
+    name: kafka_connect_sink_put_batch_avg_time_ms
+    type: GAUGE
+    labels:
+      connector: "$1"
+      task: "$2"
+  - pattern: 'kafka.connect<type=task-error-metrics, connector=(.+), task=(.+)><>(total-record-errors|total-record-failures|total-errors-logged)'
+    name: kafka_connect_task_$3
+    type: COUNTER
+    labels:
+      connector: "$1"
+      task: "$2"
+  # How far the sink consumer is behind the end of the topic (read position)
+  - pattern: 'kafka.consumer<type=consumer-fetch-manager-metrics, client-id=(.+)><>records-lag-max'
+    name: kafka_consumer_records_lag_max
+    type: GAUGE
+    labels:
+      client_id: "$1"
+  - pattern: 'kafka.producer<type=producer-metrics, client-id=(.+)><>(record-send-total|record-error-total)'
+    name: kafka_producer_$2
+    type: COUNTER
+    labels:
+      client_id: "$1"
+  - pattern: 'kafka.producer<type=producer-metrics, client-id=(.+)><>compression-rate-avg'
+    name: kafka_producer_compression_rate_avg
+    type: GAUGE
+    labels:
+      client_id: "$1"
+  # Debezium streaming / snapshot state (booleans become 1/0)
+  - pattern: 'debezium.postgres<type=connector-metrics, context=(streaming|snapshot), server=(.+)><>(MilliSecondsBehindSource|MilliSecondsSinceLastEvent|QueueRemainingCapacity|QueueTotalCapacity|RemainingTableCount|TotalTableCount)'
+    name: debezium_postgres_$3
+    type: GAUGE
+    labels:
+      context: "$1"
+      server: "$2"
+  - pattern: 'debezium.postgres<type=connector-metrics, context=(streaming|snapshot), server=(.+)><>(Connected|SnapshotRunning|SnapshotCompleted)'
+    name: debezium_postgres_$3
+    type: GAUGE
+    labels:
+      context: "$1"
+      server: "$2"
+  - pattern: 'debezium.postgres<type=connector-metrics, context=(streaming|snapshot), server=(.+)><>(TotalNumberOfEventsSeen|NumberOfErroneousEvents)'
+    name: debezium_postgres_$3_total
+    type: COUNTER
+    labels:
+      context: "$1"
+      server: "$2"

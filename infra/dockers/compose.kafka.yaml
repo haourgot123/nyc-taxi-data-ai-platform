@@ -4,15 +4,21 @@ services:
   # Single node = broker + controller in one process. Replication settings come from
   # .env so moving to 3 brokers only changes numbers, not this file.
   broker:
-    image: apache/kafka:${KAFKA_VERSION}
+    # apache/kafka + Prometheus JMX exporter agent
+    build:
+      context: ../images/kafka
+      args:
+        KAFKA_VERSION: ${KAFKA_VERSION}
+    image: nyc-taxi/kafka:${KAFKA_VERSION}
     container_name: broker
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped
     ports:
       - "${KAFKA_PORT}:9092"
     healthcheck:
-      # Ask the broker for its API versions: only succeeds once it serves clients
-      test: /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1 || exit 1
+      # Ask the broker for its API versions: only succeeds once it serves clients.
+      # KAFKA_OPTS is cleared so the CLI does not start a second JMX agent on :9404
+      test: KAFKA_OPTS= /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1 || exit 1
       start_period: 20s
       interval: 15s
       timeout: 20s
@@ -47,9 +53,13 @@ services:
       # A single consumer per group here: no need to wait for more members to join
       KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
       KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
+      # Prometheus metrics on :9404 (scraped over the compose network only).
+      # Kafka CLI tools also read KAFKA_OPTS: run them with `KAFKA_OPTS=` (see healthcheck)
+      KAFKA_OPTS: "-javaagent:/opt/jmx-exporter/jmx_prometheus_javaagent.jar=9404:/etc/jmx-exporter/kafka-broker.yml"
     volumes:
       # Topic data + KRaft metadata log
       - kafka_data:/var/lib/kafka/data
+      - ../configs/prometheus/jmx/kafka-broker.yml:/etc/jmx-exporter/kafka-broker.yml:ro
 
   # Stores the Avro schemas of the CDC topics: messages only carry a schema id
   schema-registry:

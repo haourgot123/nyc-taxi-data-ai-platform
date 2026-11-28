@@ -5,7 +5,8 @@ SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 .PHONY: lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
-        trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger
+        trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger \
+        grafana-dashboards prometheus-reload
 
 # Create the Lakekeeper warehouse + bronze/silver/gold namespaces (idempotent).
 # Run once after the first `up`, before registering the Iceberg sink
@@ -76,3 +77,14 @@ airflow-dags:
 # Trigger a DAG run now: make airflow-trigger DAG=lakehouse_refresh
 airflow-trigger:
 	docker exec airflow-scheduler airflow dags trigger $(DAG)
+
+# ----- Monitoring (Prometheus + Grafana) -----
+# Regenerate the dashboard JSON from infra/configs/grafana/build_dashboards.py
+grafana-dashboards:
+	python3 infra/configs/grafana/build_dashboards.py
+
+# Validate the Prometheus config + alert rules, then hot-reload them
+prometheus-reload:
+	docker run --rm --entrypoint promtool -v "$(CURDIR)/infra/configs/prometheus:/etc/prometheus:ro" \
+		prom/prometheus:$$(grep ^PROMETHEUS_VERSION= .env | cut -d= -f2) check config /etc/prometheus/prometheus.yml
+	curl -sf -X POST http://localhost:$$(grep ^PROMETHEUS_PORT= .env | cut -d= -f2)/-/reload && echo "Prometheus reloaded"
