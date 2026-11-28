@@ -1,4 +1,4 @@
-"""SparkSession wired to the Iceberg REST catalog and the S3 warehouse."""
+"""SparkSession wired to the Lakekeeper Iceberg REST catalog and the S3 warehouse."""
 
 import os
 
@@ -20,8 +20,14 @@ def build_spark(app_name: str) -> SparkSession:
         f"spark.sql.catalog.{CATALOG}": "org.apache.iceberg.spark.SparkCatalog",
         f"spark.sql.catalog.{CATALOG}.type": "rest",
         f"spark.sql.catalog.{CATALOG}.uri": os.environ.get(
-            "ICEBERG_REST_URI", "http://iceberg-rest:8181"
+            "ICEBERG_REST_URI", "http://lakekeeper:8181/catalog"
         ),
+        # Lakekeeper serves several warehouses; this one maps to the S3 bucket prefix
+        f"spark.sql.catalog.{CATALOG}.warehouse": os.environ.get(
+            "LAKEHOUSE_WAREHOUSE", "lakehouse"
+        ),
+        # Use our own S3 credentials (AWS_* env) instead of catalog-provided access
+        f"spark.sql.catalog.{CATALOG}.header.X-Iceberg-Access-Delegation": "client-managed",
         f"spark.sql.catalog.{CATALOG}.io-impl": "org.apache.iceberg.aws.s3.S3FileIO",
         f"spark.sql.catalog.{CATALOG}.client.region": os.environ.get("AWS_REGION", "us-east-1"),
         "spark.sql.defaultCatalog": CATALOG,

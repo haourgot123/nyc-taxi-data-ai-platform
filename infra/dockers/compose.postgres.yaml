@@ -5,8 +5,13 @@ services:
     # Set wal_level from replica (default) to logical
     # so that Debezium can capture change
     image: postgres:${POSTGRES_VERSION}
-    command: ['postgres', '-c', 'wal_level=logical']
+    # max_slot_wal_keep_size: if Debezium stays down, the replication slot would keep
+    # every WAL segment until the disk fills up. Past this size Postgres invalidates the
+    # slot instead (Debezium then needs a new snapshot); alerts fire well before that
+    command: ['postgres', '-c', 'wal_level=logical', '-c', 'max_slot_wal_keep_size=8GB']
     container_name: postgresql
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     healthcheck:
       # $$ escapes Compose interpolation; the container shell expands the variable
       test: ['CMD-SHELL', 'psql -U $${POSTGRES_USER} -d $${POSTGRES_DB} -c "SELECT 1"']

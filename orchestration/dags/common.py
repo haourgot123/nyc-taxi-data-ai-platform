@@ -27,10 +27,11 @@ def spark_task(task_id: str, command: str) -> DockerOperator:
         image=os.environ["SPARK_JOBS_IMAGE"],
         command=command,
         docker_url="unix://var/run/docker.sock",
-        # Join the compose network so the job reaches iceberg-rest by name
+        # Join the compose network so the job reaches the catalog by name
         network_mode=os.environ["COMPOSE_NETWORK"],
         environment={
-            "ICEBERG_REST_URI": "http://iceberg-rest:8181",
+            "ICEBERG_REST_URI": os.environ["ICEBERG_REST_URI"],
+            "LAKEHOUSE_WAREHOUSE": os.environ["LAKEHOUSE_WAREHOUSE"],
             "SPARK_DRIVER_MEMORY": os.environ.get("SPARK_DRIVER_MEMORY", "1536m"),
         },
         # Not rendered in the UI / task logs, unlike `environment`

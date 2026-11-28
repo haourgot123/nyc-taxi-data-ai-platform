@@ -1,39 +1,45 @@
 ---
 services:
-  # Dedicated Kafka Connect worker that writes CDC topics into Iceberg (Bronze).
+  # Kafka Connect worker that writes CDC topics into Iceberg (Bronze).
   # Kept separate from the Debezium worker so sink failures never affect CDC capture.
   iceberg-sink:
     build:
-      context: ../images/iceberg-sink
+      context: ../images/kafka-connect
       args:
         CONFLUENT_VERSION: ${CONFLUENT_VERSION}
         ICEBERG_VERSION: ${ICEBERG_VERSION}
-    image: nyc-taxi/iceberg-sink:${ICEBERG_VERSION}
+        DEBEZIUM_VERSION: ${DEBEZIUM_VERSION}
+    image: nyc-taxi/kafka-connect:${CONFLUENT_VERSION}
     container_name: iceberg-sink
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     depends_on:
       broker:
         condition: service_healthy
-      iceberg-rest:
+      schema-registry:
+        condition: service_healthy
+      lakekeeper:
         condition: service_healthy
     ports:
       - "${ICEBERG_SINK_PORT}:8083"
     environment:
       CONNECT_BOOTSTRAP_SERVERS: broker:29092
+      # Default heap is 2GB; the JVM grows into it and never gives memory back
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx768m"
       CONNECT_REST_ADVERTISED_HOST_NAME: iceberg-sink
       # Own group + storage topics: must not collide with the Debezium worker
       CONNECT_GROUP_ID: iceberg-sink
       CONNECT_CONFIG_STORAGE_TOPIC: iceberg_sink_configs
       CONNECT_OFFSET_STORAGE_TOPIC: iceberg_sink_offsets
       CONNECT_STATUS_STORAGE_TOPIC: iceberg_sink_status
-      # Single broker: internal topics with 1 replica
-      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 1
-      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 1
-      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 1
-      # Debezium writes JSON with an embedded schema, so read it the same way
-      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
-      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
-      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
-      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      # Debezium writes Avro; the schema is fetched from Schema Registry by id
+      CONNECT_KEY_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_VALUE_CONVERTER: io.confluent.connect.avro.AvroConverter
+      CONNECT_KEY_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL: http://schema-registry:8081
       CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
       # When topics are idle, Connect calls the task only once per flush interval
       # (default 60s). The Iceberg worker answers START_COMMIT during those calls and the

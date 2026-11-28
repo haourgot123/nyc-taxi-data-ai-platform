@@ -12,10 +12,11 @@ services:
     image: nyc-taxi/spark-jobs:${SPARK_VERSION}
     profiles: ["spark"]
     depends_on:
-      iceberg-rest:
+      lakekeeper:
         condition: service_healthy
     environment:
-      ICEBERG_REST_URI: http://iceberg-rest:8181
+      ICEBERG_REST_URI: http://lakekeeper:8181/catalog
+      LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}

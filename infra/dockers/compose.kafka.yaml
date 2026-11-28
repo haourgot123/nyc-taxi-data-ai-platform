@@ -1,121 +1,105 @@
 ---
 services:
-  # Partition leader election, store Kafka configuration's settings,
-  # and other metadata (list of brokers, number of partitions, number of
-  # replication factors), and reasignment partitions among brokers in case
-  # of broker failure
-  zookeeper:
-    image: confluentinc/cp-zookeeper:${CONFLUENT_VERSION}
-    container_name: zookeeper
-    ports:
-      - "${ZOOKEEPER_PORT}:2181" # host_port:container_port
-    healthcheck:
-      test: echo srvr | nc zookeeper 2181 || exit 1
-      start_period: 10s
-      retries: 20
-      interval: 10s
-    environment:
-      ZOOKEEPER_CLIENT_PORT: 2181 # Client will connect to this port to communicate with zookeeper
-      ZOOKEEPER_TICK_TIME: 2000 # Basic time unit for timing (2000 ms)
-    volumes:
-      # Must persist together with broker data, otherwise the broker fails
-      # on restart with a cluster ID mismatch
-      - zookeeper_data:/var/lib/zookeeper/data
-      - zookeeper_log:/var/lib/zookeeper/log
-
-  # Kafka broker, each broker can be considered as a node
+  # Kafka in KRaft mode: the broker runs its own controller quorum (no ZooKeeper).
+  # Single node = broker + controller in one process. Replication settings come from
+  # .env so moving to 3 brokers only changes numbers, not this file.
   broker:
-    image: confluentinc/cp-server:${CONFLUENT_VERSION}
+    image: apache/kafka:${KAFKA_VERSION}
     container_name: broker
-    depends_on:
-      zookeeper:
-        condition: service_healthy
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     ports:
       - "${KAFKA_PORT}:9092"
-      - "${KAFKA_JMX_PORT}:9101"
     healthcheck:
-      test: nc -z localhost 9092 || exit -1
-      start_period: 15s
-      interval: 5s
-      timeout: 10s
+      # Ask the broker for its API versions: only succeeds once it serves clients
+      test: /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1 || exit 1
+      start_period: 20s
+      interval: 15s
+      timeout: 20s
       retries: 10
     environment:
-      # ID of the broker in a cluster
-      KAFKA_BROKER_ID: 1 
-       # Connect to Zoo Keeper for distributed coordination and leader election
-      KAFKA_ZOOKEEPER_CONNECT: 'zookeeper:2181'
-      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
-      # Define how clients connect to brokers
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@broker:9093
+      # PLAINTEXT: other containers (broker:29092); PLAINTEXT_HOST: tools on the host
+      KAFKA_LISTENERS: PLAINTEXT://:29092,PLAINTEXT_HOST://:9092,CONTROLLER://:9093
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://broker:29092,PLAINTEXT_HOST://localhost:${KAFKA_PORT}
-      # How many copies are maintained for fault tolerance
-      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-      # Single broker: internal topics can only hold 1 replica (default is 3).
-      # __transaction_state backs Kafka transactions, used by the Iceberg sink
-      # for exactly-once commits
-      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
-      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
-      # Confluent Server internal topics
-      KAFKA_CONFLUENT_LICENSE_TOPIC_REPLICATION_FACTOR: 1
-      KAFKA_CONFLUENT_BALANCER_TOPIC_REPLICATION_FACTOR: 1
-      # How long a new consumer should wait before participating in a consumer group rebalance
-      # we give consumers some 
-      # Schema Registry URL for storing and managing Avro schemas
-      KAFKA_CONFLUENT_SCHEMA_REGISTRY_URL: http://schema-registry:8081
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      # Fixed cluster id: the data volume is formatted with it on first start
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID}
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Every topic is created on purpose (Connect, Debezium topic.creation, scripts),
+      # so a typo in a topic name fails instead of silently creating a new topic
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_DEFAULT_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      KAFKA_MIN_INSYNC_REPLICAS: ${KAFKA_MIN_ISR}
+      # Internal topics (default 3 replicas) must fit the broker count
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      # __transaction_state backs the Iceberg sink's exactly-once commits
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: ${KAFKA_MIN_ISR}
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: ${KAFKA_MIN_ISR}
+      # Iceberg keeps the full history; Kafka only needs a recovery window
+      KAFKA_LOG_RETENTION_HOURS: 168
+      # A single consumer per group here: no need to wait for more members to join
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: "-Xms512m -Xmx1g"
     volumes:
-      # Topic data, incl. connect_configs / connect_offsets and _schemas
+      # Topic data + KRaft metadata log
       - kafka_data:/var/lib/kafka/data
 
-  # Store Avro schemas for topics to ensure schema compatibility
+  # Stores the Avro schemas of the CDC topics: messages only carry a schema id
   schema-registry:
     image: confluentinc/cp-schema-registry:${CONFLUENT_VERSION}
     container_name: schema-registry
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     depends_on:
       broker:
         condition: service_healthy
     ports:
       - "${SCHEMA_REGISTRY_PORT}:8081"
     healthcheck:
+      test: curl --fail --silent http://localhost:8081/subjects --output /dev/null || exit 1
       start_period: 10s
       interval: 10s
       retries: 20
-      test: curl --user superUser:superUser --fail --silent --insecure http://localhost:8081/subjects --output /dev/null || exit 1
     environment:
       SCHEMA_REGISTRY_HOST_NAME: schema-registry
-      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: 'broker:29092'
+      SCHEMA_REGISTRY_KAFKASTORE_BOOTSTRAP_SERVERS: broker:29092
+      SCHEMA_REGISTRY_KAFKASTORE_TOPIC_REPLICATION_FACTOR: ${KAFKA_REPLICATION_FACTOR}
       SCHEMA_REGISTRY_LISTENERS: http://0.0.0.0:8081
+      SCHEMA_REGISTRY_HEAP_OPTS: "-Xms128m -Xmx256m"
 
-  control-center:
-    image: confluentinc/cp-enterprise-control-center:${CONFLUENT_VERSION}
-    container_name: control-center
+  # Web UI for topics, consumer lag, schemas and both Connect workers
+  kafka-ui:
+    image: kafbat/kafka-ui:${KAFKA_UI_VERSION}
+    container_name: kafka-ui
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     depends_on:
       broker:
         condition: service_healthy
-      schema-registry:
-        condition: service_healthy
-      debezium:
-        condition: service_healthy
     ports:
-      - "${CONTROL_CENTER_PORT}:9021"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9021/healthcheck"] # Adjust the URL and options as needed
-      interval: 30s
-      timeout: 10s
-      retries: 3
+      - "${KAFKA_UI_PORT}:8080"
     environment:
-      CONTROL_CENTER_BOOTSTRAP_SERVERS: 'broker:29092'
-      CONTROL_CENTER_CONNECT_CONNECT-DEFAULT_CLUSTER: 'debezium:8083'
-      CONTROL_CENTER_SCHEMA_REGISTRY_URL: "http://schema-registry:8081"
-      # How many copies for control-center internal topics
-      CONTROL_CENTER_REPLICATION_FACTOR: 1
-      # Number of partitions for control-center internal topics
-      CONTROL_CENTER_INTERNAL_TOPICS_PARTITIONS: 1
-      # CONTROL_CENTER_MONITORING_INTERCEPTOR_TOPIC_PARTITIONS: 1
-      # Health check endpoint to monitor status of connectors
-      CONTROL_CENTER_CONNECT_HEALTHCHECK_ENDPOINT: '/connectors'
-      # How many copies for confluent metrics topics
-      CONFLUENT_METRICS_TOPIC_REPLICATION: 1
+      KAFKA_CLUSTERS_0_NAME: nyc-taxi
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: broker:29092
+      KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
+      KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://debezium:8083
+      KAFKA_CLUSTERS_0_KAFKACONNECT_1_NAME: iceberg-sink
+      KAFKA_CLUSTERS_0_KAFKACONNECT_1_ADDRESS: http://iceberg-sink:8083
+      # Config lives here, not in UI-edited state
+      DYNAMIC_CONFIG_ENABLED: "false"
+      # The UI can delete topics and restart connectors: require a login
+      AUTH_TYPE: LOGIN_FORM
+      SPRING_SECURITY_USER_NAME: ${KAFKA_UI_ADMIN_USER}
+      SPRING_SECURITY_USER_PASSWORD: ${KAFKA_UI_ADMIN_PASSWORD}
+      JAVA_OPTS: "-Xms128m -Xmx256m"
 
 volumes:
-  zookeeper_data:
-  zookeeper_log:
   kafka_data:

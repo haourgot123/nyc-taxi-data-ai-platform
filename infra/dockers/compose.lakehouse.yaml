@@ -1,29 +1,62 @@
 ---
+# Lakekeeper: Iceberg REST catalog backed by Postgres. It tracks which metadata file is
+# current for each table (commits are Postgres transactions, so concurrent writers from
+# the Kafka sink and Spark are safe). Table data/metadata files live in the S3 bucket.
+x-lakekeeper-env: &lakekeeper-env
+  LAKEKEEPER__PG_DATABASE_URL_WRITE: postgresql://lakekeeper:${LAKEKEEPER_DB_PASSWORD}@lakekeeper-db:5432/lakekeeper
+  # Encrypts the warehouse storage credentials stored in Postgres
+  LAKEKEEPER__PG_ENCRYPTION_KEY: ${LAKEKEEPER_ENCRYPTION_KEY}
+  RUST_LOG: info
+
 services:
-  # Iceberg REST catalog: tracks which metadata file is current for each table.
-  # Table data/metadata files live in an AWS S3 bucket; catalog state lives in a
-  # SQLite file on a named volume (survives restarts).
-  iceberg-rest:
-    image: apache/iceberg-rest-fixture:${ICEBERG_VERSION}
-    container_name: iceberg-rest
-    ports:
-      - "${ICEBERG_REST_PORT}:8181"
+  # Catalog state; separate from the CDC source database on purpose
+  lakekeeper-db:
+    image: postgres:${POSTGRES_VERSION}
+    container_name: lakekeeper-db
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     environment:
-      # CATALOG_* env vars map to catalog properties: "__" -> "-", "_" -> "."
-      CATALOG_CATALOG__IMPL: org.apache.iceberg.jdbc.JdbcCatalog
-      # WAL + busy_timeout: concurrent table commits wait for the SQLite lock
-      # instead of failing with SQLITE_BUSY
-      CATALOG_URI: jdbc:sqlite:/home/iceberg/catalog.db?journal_mode=WAL&busy_timeout=30000
-      CATALOG_JDBC_STRICT__MODE: "true"
-      CATALOG_WAREHOUSE: s3://${LAKEHOUSE_BUCKET}/warehouse
-      CATALOG_IO__IMPL: org.apache.iceberg.aws.s3.S3FileIO
-      # Credentials of the IAM user scoped to the lakehouse bucket (from .env)
-      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
-      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
-      AWS_REGION: ${AWS_REGION}
+      POSTGRES_DB: lakekeeper
+      POSTGRES_USER: lakekeeper
+      POSTGRES_PASSWORD: ${LAKEKEEPER_DB_PASSWORD}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U lakekeeper -d lakekeeper']
+      interval: 10s
+      timeout: 5s
+      retries: 10
     volumes:
-      # Mounted on the iceberg user's home so the volume inherits its ownership
-      - iceberg_catalog:/home/iceberg
+      - lakekeeper_db_data:/var/lib/postgresql/data
+
+  # Schema migrations, then exits (safe to re-run on every `up`)
+  lakekeeper-migrate:
+    image: quay.io/lakekeeper/catalog:${LAKEKEEPER_VERSION}
+    container_name: lakekeeper-migrate
+    restart: "no"
+    command: ['migrate']
+    environment: *lakekeeper-env
+    depends_on:
+      lakekeeper-db:
+        condition: service_healthy
+
+  lakekeeper:
+    image: quay.io/lakekeeper/catalog:${LAKEKEEPER_VERSION}
+    container_name: lakekeeper
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    command: ['serve']
+    environment: *lakekeeper-env
+    ports:
+      # Catalog API under /catalog, management API under /management, UI at /ui
+      - "${LAKEKEEPER_PORT}:8181"
+    healthcheck:
+      test: ['CMD', '/home/nonroot/lakekeeper', 'healthcheck']
+      start_period: 10s
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    depends_on:
+      lakekeeper-migrate:
+        condition: service_completed_successfully
 
 volumes:
-  iceberg_catalog:
+  lakekeeper_db_data:

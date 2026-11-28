@@ -4,6 +4,8 @@ services:
   simulator:
     build: ../../simulator
     container_name: simulator
+    # Restart after a crash, but not after a replay that finished normally
+    restart: on-failure
     # Opt-in: start with `docker compose --profile simulator up simulator`
     profiles: ["simulator"]
     depends_on:

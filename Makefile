@@ -2,10 +2,15 @@ CDC_CONNECTOR := ./scripts/cdc-connector.sh
 ICEBERG_SINK := ./scripts/iceberg-sink.sh
 SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
 
-.PHONY: cdc-connector cdc-connector-status cdc-connector-delete \
+.PHONY: lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
         trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger
+
+# Create the Lakekeeper warehouse + bronze/silver/gold namespaces (idempotent).
+# Run once after the first `up`, before registering the Iceberg sink
+lakekeeper-bootstrap:
+	@bash ./scripts/lakekeeper-bootstrap.sh
 
 # Register (or update) the Debezium Postgres CDC connector
 cdc-connector:

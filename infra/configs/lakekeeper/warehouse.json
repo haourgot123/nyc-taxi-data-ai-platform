@@ -1,0 +1,22 @@
+{
+  "warehouse-name": "${LAKEHOUSE_WAREHOUSE}",
+  "project-id": "00000000-0000-0000-0000-000000000000",
+  "storage-profile": {
+    "type": "s3",
+    "flavor": "aws",
+    "bucket": "${LAKEHOUSE_BUCKET}",
+    "key-prefix": "${LAKEHOUSE_WAREHOUSE}",
+    "region": "${AWS_REGION}",
+    "sts-enabled": false,
+    "remote-signing-enabled": true
+  },
+  "storage-credential": {
+    "type": "s3",
+    "credential-type": "access-key",
+    "aws-access-key-id": "${AWS_ACCESS_KEY_ID}",
+    "aws-secret-access-key": "${AWS_SECRET_ACCESS_KEY}"
+  },
+  "delete-profile": {
+    "type": "hard"
+  }
+}

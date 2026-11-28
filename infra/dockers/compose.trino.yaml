@@ -4,14 +4,16 @@ services:
   trino:
     image: trinodb/trino:${TRINO_VERSION}
     container_name: trino
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     depends_on:
-      iceberg-rest:
+      lakekeeper:
         condition: service_healthy
     ports:
-      # Host 8080 is taken by debezium-ui
       - "${TRINO_PORT}:8080"
     environment:
       # Read by the catalog file through ${ENV:...}
+      LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}
       AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
       AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
       AWS_REGION: ${AWS_REGION}

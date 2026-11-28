@@ -11,6 +11,8 @@ x-airflow: &airflow-common
   user: "50000:0"
   environment: &airflow-env
     AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    # LocalExecutor keeps one worker process per slot (default 32): 4 is plenty here
+    AIRFLOW__CORE__PARALLELISM: "4"
     AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:${AIRFLOW_DB_PASSWORD}@airflow-db:5432/airflow
     AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
     AIRFLOW__CORE__LOAD_EXAMPLES: "false"
@@ -28,6 +30,8 @@ x-airflow: &airflow-common
     # Passed to the Spark job containers started by DockerOperator
     SPARK_JOBS_IMAGE: nyc-taxi/spark-jobs:${SPARK_VERSION}
     SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
+    ICEBERG_REST_URI: http://lakekeeper:8181/catalog
+    LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}
     COMPOSE_NETWORK: nyc-taxi_default
     AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
     AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
@@ -40,6 +44,8 @@ services:
   airflow-db:
     image: postgres:16
     container_name: airflow-db
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     environment:
       POSTGRES_DB: airflow
       POSTGRES_USER: airflow
@@ -80,6 +86,8 @@ services:
   airflow-apiserver:
     <<: *airflow-common
     container_name: airflow-apiserver
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     command: api-server
     ports:
       - "${AIRFLOW_PORT}:8080"
@@ -96,6 +104,8 @@ services:
   airflow-scheduler:
     <<: *airflow-common
     container_name: airflow-scheduler
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     command: scheduler
     volumes:
       - ../../orchestration/dags:/opt/airflow/dags:ro
@@ -116,6 +126,8 @@ services:
   airflow-dag-processor:
     <<: *airflow-common
     container_name: airflow-dag-processor
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     command: dag-processor
     depends_on:
       airflow-init:

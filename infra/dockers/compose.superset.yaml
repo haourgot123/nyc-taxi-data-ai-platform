@@ -23,6 +23,8 @@ services:
   superset-db:
     image: postgres:16
     container_name: superset-db
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     environment:
       POSTGRES_DB: superset
       POSTGRES_USER: superset
@@ -49,6 +51,8 @@ services:
   superset:
     <<: *superset-common
     container_name: superset
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
     ports:
       - "${SUPERSET_PORT}:8088"
     environment:

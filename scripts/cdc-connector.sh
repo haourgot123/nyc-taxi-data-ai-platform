@@ -5,6 +5,8 @@
 #
 # The connector config is a template: ${VAR} placeholders are filled from
 # the repo-root .env (or from the environment) before being sent.
+# Topics are created by the connector itself (topic.creation.*): the broker has
+# auto topic creation turned off.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -19,7 +21,7 @@ CONFIG_FILE="$ROOT_DIR/infra/configs/debezium/debezium-postgres-cdc.json"
 CONNECTOR_NAME="$(basename "$CONFIG_FILE" .json)"
 CONNECT_URL="${CONNECT_URL:-http://localhost:${DEBEZIUM_PORT:-8083}}"
 # Only these variables are substituted, so other "$" in the config stay untouched
-TEMPLATE_VARS='${POSTGRES_USER} ${POSTGRES_PASSWORD} ${POSTGRES_DB} ${CDC_TABLE_INCLUDE_LIST}'
+TEMPLATE_VARS='${POSTGRES_USER} ${POSTGRES_PASSWORD} ${POSTGRES_DB} ${CDC_TABLE_INCLUDE_LIST} ${KAFKA_REPLICATION_FACTOR}'
 
 wait_for_connect() {
   echo "Waiting for Kafka Connect at $CONNECT_URL ..."

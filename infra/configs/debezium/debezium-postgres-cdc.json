@@ -19,5 +19,11 @@
 
   "decimal.handling.mode": "double",
   "time.precision.mode": "connect",
-  "tombstones.on.delete": "true"
+  "tombstones.on.delete": "true",
+  "schema.name.adjustment.mode": "avro",
+
+  "heartbeat.interval.ms": "60000",
+
+  "topic.creation.default.replication.factor": "${KAFKA_REPLICATION_FACTOR}",
+  "topic.creation.default.partitions": "1"
 }

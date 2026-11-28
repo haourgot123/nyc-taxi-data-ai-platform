@@ -18,10 +18,13 @@ fi
 CONFIG_FILE="$ROOT_DIR/infra/configs/iceberg/iceberg-sink-bronze.json"
 CONNECTOR_NAME="$(basename "$CONFIG_FILE" .json)"
 CONNECT_URL="${CONNECT_URL:-http://localhost:${ICEBERG_SINK_PORT:-8084}}"
-CATALOG_URL="${CATALOG_URL:-http://localhost:${ICEBERG_REST_PORT:-8181}}"
-NAMESPACE="bronze"
-# Only these variables are substituted, so other "$" in the config stay untouched
-TEMPLATE_VARS='${AWS_ACCESS_KEY_ID} ${AWS_SECRET_ACCESS_KEY} ${AWS_REGION}'
+CATALOG_URL="${CATALOG_URL:-http://localhost:${LAKEKEEPER_PORT:-8181}}"
+# Coordination topic between the sink's coordinator and workers (must match the config).
+# Broker auto topic creation is off, so it is created here
+CONTROL_TOPIC="control-iceberg"
+# Only these variables are substituted, so other "$" in the config stay untouched.
+# The sink reads S3 with its own keys for now ("client-managed" access delegation)
+TEMPLATE_VARS='${AWS_ACCESS_KEY_ID} ${AWS_SECRET_ACCESS_KEY} ${AWS_REGION} ${LAKEHOUSE_WAREHOUSE}'
 
 wait_for() {
   local name="$1" url="$2"
@@ -36,23 +39,17 @@ wait_for() {
   exit 1
 }
 
-create_namespace() {
-  # 200 = created, 409 = already exists; anything else is an error
-  local code
-  code=$(curl -s -o /dev/null -w '%{http_code}' -X POST \
-    -H 'Content-Type: application/json' \
-    -d "{\"namespace\": [\"$NAMESPACE\"]}" \
-    "$CATALOG_URL/v1/namespaces")
-  case "$code" in
-    200) echo "Created namespace '$NAMESPACE'" ;;
-    409) echo "Namespace '$NAMESPACE' already exists" ;;
-    *)   echo "Failed to create namespace '$NAMESPACE' (HTTP $code)" >&2; exit 1 ;;
-  esac
+create_control_topic() {
+  docker exec broker /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 \
+    --create --if-not-exists --topic "$CONTROL_TOPIC" --partitions 1 \
+    --replication-factor "${KAFKA_REPLICATION_FACTOR:-1}" >/dev/null
+  echo "Control topic '$CONTROL_TOPIC' ready"
 }
 
 register() {
-  wait_for "Iceberg REST catalog" "$CATALOG_URL/v1/config"
-  create_namespace
+  # The warehouse and the bronze namespace come from `make lakekeeper-bootstrap`
+  wait_for "Lakekeeper catalog" "$CATALOG_URL/health"
+  create_control_topic
   wait_for "Kafka Connect (iceberg-sink)" "$CONNECT_URL/connectors"
   echo "Registering connector '$CONNECTOR_NAME'"
   # PUT is idempotent: creates the connector or updates its config
