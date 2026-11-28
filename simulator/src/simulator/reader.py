@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
@@ -9,6 +10,11 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
+
+log = logging.getLogger(__name__)
+
+# ~64k trips per row group: small enough that a resume skips most of a month cheaply
+SORTED_ROW_GROUP_SIZE = 65_536
 
 # Target column -> Arrow type, in INSERT order (trip_id and audit columns are DB-generated)
 TRIP_SCHEMA: dict[str, pa.DataType] = {
@@ -108,23 +114,68 @@ def normalize(table: pa.Table, month: str, after: datetime | None = None) -> pa.
     return out.filter(mask).sort_by("pickup_datetime")
 
 
+def sorted_path(raw: Path) -> Path:
+    """yellow_tripdata_2024-01.parquet -> yellow_tripdata_2024-01.sorted.parquet."""
+    return raw.with_name(f"{raw.stem}.sorted.parquet")
+
+
+def write_sorted(
+    raw: Path, dest: Path, month: str, row_group_size: int = SORTED_ROW_GROUP_SIZE
+) -> None:
+    """Normalize + sort one TLC month once and store it in the trips schema.
+
+    TLC files are not ordered by pickup time, so sorting needs the whole month in memory
+    (~3M rows, over 1GB at peak). Doing it once here lets every replay stream the result.
+    """
+    # Read only the columns we use (parquet is columnar, so this saves IO and memory)
+    available = {n.lower(): n for n in pq.read_schema(raw).names}
+    wanted = [available[s] for s in _SOURCE_TO_TARGET if s in available]
+    table = normalize(pq.read_table(raw, columns=wanted), month)
+    # Write then rename: a crash mid-write never leaves a truncated file behind.
+    # Row group min/max statistics on pickup_datetime let a resume skip whole groups
+    tmp = dest.with_name(dest.name + ".part")
+    pq.write_table(table, tmp, row_group_size=row_group_size, compression="zstd")
+    tmp.rename(dest)
+
+
+def ensure_sorted(raw: Path, month: str) -> Path:
+    """Path of the sorted copy of `raw`, created on first use (older downloads)."""
+    dest = sorted_path(raw)
+    if not dest.exists():
+        log.info("Sorting %s by pickup time (one-off)", raw.name)
+        write_sorted(raw, dest, month)
+    return dest
+
+
+def _row_groups_after(pf: pq.ParquetFile, after: datetime | None) -> list[int]:
+    """Row groups that may hold pickups > `after` (all of them when `after` is None)."""
+    groups = []
+    for i in range(pf.num_row_groups):
+        stats = pf.metadata.row_group(i).column(PICKUP_IDX).statistics
+        # Sorted file: a group whose latest pickup is <= after was fully replayed already
+        if after and stats is not None and stats.has_min_max and stats.max <= after:
+            continue
+        groups.append(i)
+    return groups
+
+
 def iter_rows(
-    path: Path, month: str, after: datetime | None = None, chunk_size: int = 10_000
+    raw: Path, month: str, after: datetime | None = None, chunk_size: int = 10_000
 ) -> Iterator[tuple]:
     """Yield trips rows (tuples in TRIP_COLUMNS order) sorted by pickup time.
 
-    The whole month is loaded (only the needed columns) because it must be sorted;
-    one month is roughly 3M rows / a few hundred MB in memory.
+    Streams the pre-sorted copy of the month chunk by chunk, so memory stays at a few
+    chunks instead of the whole month.
     """
     _, end = month_bounds(month)
     # Month fully replayed already: skip without reading the file
     if after and after >= end:
         return
-    # Read only the columns we use (parquet is columnar, so this saves IO and memory)
-    available = {n.lower(): n for n in pq.read_schema(path).names}
-    wanted = [available[s] for s in _SOURCE_TO_TARGET if s in available]
-    table = normalize(pq.read_table(path, columns=wanted), month, after)
-    # Convert to Python objects chunk by chunk, not the whole month at once
-    for batch in table.to_batches(max_chunksize=chunk_size):
+    pf = pq.ParquetFile(ensure_sorted(raw, month))
+    cutoff = pa.scalar(after, pa.timestamp("us")) if after else None
+    for batch in pf.iter_batches(batch_size=chunk_size, row_groups=_row_groups_after(pf, after)):
+        # The first kept row group can still start with already-replayed trips
+        if cutoff is not None:
+            batch = batch.filter(pc.greater(batch.column(PICKUP_IDX), cutoff))
         cols = [batch.column(i).to_pylist() for i in range(batch.num_columns)]
         yield from zip(*cols, strict=True)

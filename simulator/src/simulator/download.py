@@ -7,6 +7,8 @@ import shutil
 import urllib.request
 from pathlib import Path
 
+from simulator.reader import ensure_sorted
+
 log = logging.getLogger(__name__)
 
 BASE_URL = "https://d37ci6vzurychx.cloudfront.net"
@@ -47,4 +49,6 @@ def ensure_trips(raw_dir: Path, month: str) -> Path:
 def download_all(raw_dir: Path, months: list[str]) -> None:
     ensure_zones(raw_dir)
     for month in months:
-        ensure_trips(raw_dir, month)
+        # Sort right after downloading, in this short-lived process: the memory peak of
+        # sorting a whole month is released before the long-running replay starts
+        ensure_sorted(ensure_trips(raw_dir, month), month)

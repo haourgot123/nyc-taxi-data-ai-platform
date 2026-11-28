@@ -22,7 +22,7 @@ import psycopg
 
 from simulator import db
 from simulator.download import trips_file
-from simulator.reader import PICKUP_IDX, iter_rows
+from simulator.reader import PICKUP_IDX, iter_rows, sorted_path
 
 log = logging.getLogger(__name__)
 
@@ -58,7 +58,8 @@ class Replayer:
         """Chain all months into one pickup-ordered stream (months must be in order)."""
         for month in self.opts.months:
             path = self.opts.raw_dir / trips_file(month)
-            if not path.exists():
+            # The raw file is only needed to build the sorted copy when it is missing
+            if not path.exists() and not sorted_path(path).exists():
                 raise FileNotFoundError(f"{path} not found, run `simulator download` first")
             log.info("Replaying %s", path.name)
             yield from iter_rows(path, month, after=after)
