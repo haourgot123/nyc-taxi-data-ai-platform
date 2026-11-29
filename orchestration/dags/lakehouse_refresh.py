@@ -10,21 +10,24 @@ TRINO_CONN = "trino_lakehouse"
 # Appends --full-refresh when the DAG is triggered with {"full_refresh": true}
 FULL_REFRESH = "{{ ' --full-refresh' if params.full_refresh else '' }}"
 
-# Each check returns one row; the task fails if any value is false
+# Each check returns one row; the task fails if any value is false or NULL.
+# Empty tables (fresh start, before the first Bronze commit) must pass, so
+# aggregates that return NULL on no rows are coalesced
 QUALITY_CHECKS = {
     # Gold daily KPI totals must match the real (non-refund) trips in Silver
     "gold_matches_silver": """
         SELECT
-          (SELECT sum(trip_count) FROM gold.mart_kpi_daily)
+          coalesce((SELECT sum(trip_count) FROM gold.mart_kpi_daily), 0)
           = (SELECT count(*) FROM silver.trips WHERE NOT is_adjustment)
     """,
     # The upsert must never duplicate a trip
     "silver_unique_trip_id": """
         SELECT count(*) = count(DISTINCT trip_id) FROM silver.trips
     """,
-    # A spike of rejected rows means bad source data or a broken quality rule
+    # A spike of rejected rows means bad source data or a broken quality rule.
+    # No rows at all counts as a 0% rate
     "quarantine_rate_below_1pct": """
-        SELECT CAST(q AS DOUBLE) / NULLIF(q + s, 0) < 0.01
+        SELECT coalesce(CAST(q AS DOUBLE) / NULLIF(q + s, 0), 0) < 0.01
         FROM (
           SELECT (SELECT count(*) FROM silver.trips_quarantine) AS q,
                  (SELECT count(*) FROM silver.trips) AS s
