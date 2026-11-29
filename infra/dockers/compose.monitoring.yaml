@@ -17,6 +17,8 @@ services:
       - --storage.tsdb.retention.size=5GB
       # POST /-/reload re-reads the config and rules without a restart
       - --web.enable-lifecycle
+      # "query" links in Slack alerts point here instead of the container hostname
+      - --web.external-url=http://localhost:${PROMETHEUS_PORT}
     ports:
       - "${PROMETHEUS_PORT}:9090"
     healthcheck:
@@ -28,6 +30,31 @@ services:
       - ../configs/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ../configs/prometheus/rules:/etc/prometheus/rules:ro
       - prometheus_data:/prometheus
+
+  # Groups, deduplicates and silences alerts, then notifies Slack
+  alertmanager:
+    image: prom/alertmanager:${ALERTMANAGER_VERSION}
+    container_name: alertmanager
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/alertmanager/alertmanager.yml
+      - --storage.path=/alertmanager
+      # Alert titles in Slack link back to this UI (silences, grouping)
+      - --web.external-url=http://localhost:${ALERTMANAGER_PORT}
+    ports:
+      - "${ALERTMANAGER_PORT}:9093"
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://localhost:9093/-/healthy']
+      interval: 15s
+      timeout: 5s
+      retries: 5
+    secrets:
+      - slack_webhook_url
+    volumes:
+      - ../configs/alertmanager:/etc/alertmanager:ro
+      # Silences and notification state survive restarts (no duplicate messages)
+      - alertmanager_data:/alertmanager
 
   grafana:
     image: grafana/grafana:${GRAFANA_VERSION}
@@ -143,4 +170,11 @@ services:
 
 volumes:
   prometheus_data:
+  alertmanager_data:
   grafana_data:
+
+secrets:
+  # Mounted as a file (/run/secrets/slack_webhook_url) instead of an env var,
+  # so the URL does not show up in `docker inspect` or the Alertmanager config
+  slack_webhook_url:
+    environment: SLACK_WEBHOOK_URL

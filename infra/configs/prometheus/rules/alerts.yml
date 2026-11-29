@@ -1,4 +1,4 @@
-# Alert rules. Until Alertmanager is wired (Telegram), firing alerts are visible in
+# Alert rules. Firing alerts go to Alertmanager -> Slack, and are also visible in
 # Prometheus (/alerts) and on the Grafana "Platform overview" dashboard.
 # severity: critical = data stops flowing or will be lost; warning = needs a look.
 groups:
@@ -11,6 +11,16 @@ groups:
           severity: critical
         annotations:
           summary: "{{ $labels.job }} ({{ $labels.instance }}) is not answering metrics scrapes"
+
+      # Slack itself unreachable (bad/revoked webhook, network): alerts are no longer
+      # delivered. This one can only be seen in Prometheus / Grafana
+      - alert: AlertNotificationsFailing
+        expr: sum by (integration) (rate(alertmanager_notifications_failed_total[10m])) > 0
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Alertmanager cannot deliver {{ $labels.integration }} notifications"
 
       - alert: ContainerOOMKilled
         expr: increase(container_oom_events_total{container_label_com_docker_compose_project="nyc-taxi"}[10m]) > 0

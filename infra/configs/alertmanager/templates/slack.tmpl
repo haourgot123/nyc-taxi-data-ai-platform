@@ -1,0 +1,21 @@
+{{/* Slack message layout for platform alerts. Times are UTC. */}}
+
+{{/* Red = critical firing, orange = warning firing, green = resolved */}}
+{{ define "slack.nyc.color" -}}
+{{ if eq .Status "firing" }}{{ if eq .CommonLabels.severity "critical" }}danger{{ else }}warning{{ end }}{{ else }}good{{ end }}
+{{- end }}
+
+{{/* e.g. "[FIRING:2] ConnectorTaskFailed (critical)" */}}
+{{ define "slack.nyc.title" -}}
+[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .CommonLabels.alertname }}{{ with .CommonLabels.severity }} ({{ . }}){{ end }}
+{{- end }}
+
+{{/* One block per alert: summary, optional runbook hint, timing and a link to the query */}}
+{{ define "slack.nyc.text" -}}
+{{ range .Alerts -}}
+{{ if eq .Status "firing" }}:rotating_light:{{ else }}:white_check_mark:{{ end }} {{ .Annotations.summary }}
+{{- with .Annotations.description }}
+> {{ . }}{{ end }}
+_since {{ .StartsAt.Format "2006-01-02 15:04 UTC" }}{{ if eq .Status "resolved" }}, resolved {{ .EndsAt.Format "15:04 UTC" }}{{ end }}_ · <{{ .GeneratorURL }}|query>
+{{ end -}}
+{{- end }}

@@ -226,7 +226,7 @@ def meter_list(
 
 
 def alerts_table() -> dict:
-    """Firing Prometheus alerts (Alertmanager / Telegram is wired separately)."""
+    """Firing Prometheus alerts (also sent to Slack through Alertmanager)."""
     return {
         "type": "table",
         "title": "Firing alerts",

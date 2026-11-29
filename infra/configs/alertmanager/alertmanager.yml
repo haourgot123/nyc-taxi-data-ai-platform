@@ -1,0 +1,46 @@
+# Alertmanager: groups the alerts Prometheus fires (rules in
+# infra/configs/prometheus/rules) and sends them to Slack.
+# The webhook URL is a compose secret (SLACK_WEBHOOK_URL in .env), never in this file.
+global:
+  resolve_timeout: 5m
+
+templates:
+  - /etc/alertmanager/templates/*.tmpl
+
+route:
+  receiver: slack
+  # One message per alert name + severity; several instances of the same alert
+  # (e.g. two connectors failing) arrive together
+  group_by: [alertname, severity]
+  # Wait a little so alerts firing together are batched into one message
+  group_wait: 30s
+  # New alerts joining an existing group are sent at most this often
+  group_interval: 5m
+  # Still broken: remind every 4 hours
+  repeat_interval: 4h
+  routes:
+    # Data is stopping or about to be lost: remind every hour
+    - matchers: [severity="critical"]
+      receiver: slack
+      repeat_interval: 1h
+
+inhibit_rules:
+  # A scrape target that is down also breaks the alerts built on its metrics:
+  # only report the TargetDown, not the follow-up noise from the same target
+  # (job + instance: one Connect worker down must not hide the other one)
+  - source_matchers: [alertname="TargetDown"]
+    target_matchers: [alertname!="TargetDown"]
+    equal: [job, instance]
+  # A connector with no running task already says it all; skip the "task failed" duplicate
+  - source_matchers: [alertname="ConnectorNotRunning"]
+    target_matchers: [alertname="ConnectorTaskFailed"]
+    equal: [connector]
+
+receivers:
+  - name: slack
+    slack_configs:
+      - api_url_file: /run/secrets/slack_webhook_url
+        send_resolved: true
+        color: '{{ template "slack.nyc.color" . }}'
+        title: '{{ template "slack.nyc.title" . }}'
+        text: '{{ template "slack.nyc.text" . }}'
