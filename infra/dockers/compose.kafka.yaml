@@ -99,6 +99,10 @@ services:
       KAFKA_CLUSTERS_0_NAME: nyc-taxi
       KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: broker:29092
       KAFKA_CLUSTERS_0_SCHEMAREGISTRY: http://schema-registry:8081
+      # CDC messages are Avro (schema id + binary): decode them through Schema Registry
+      # by default instead of showing raw bytes as text
+      KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: SchemaRegistry
+      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: SchemaRegistry
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: debezium
       KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: http://debezium:8083
       KAFKA_CLUSTERS_0_KAFKACONNECT_1_NAME: iceberg-sink
