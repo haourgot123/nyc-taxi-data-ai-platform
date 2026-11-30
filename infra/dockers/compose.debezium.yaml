@@ -4,13 +4,13 @@ services:
   # from the WAL and publishes them to Kafka as Avro (schemas in Schema Registry).
   # Kept separate from the sink worker so sink failures never affect CDC capture.
   debezium:
+    # Confluent Kafka Connect + Debezium Postgres plugin only
     build:
-      context: ../images/kafka-connect
+      context: ../images/debezium
       args:
         CONFLUENT_VERSION: ${CONFLUENT_VERSION}
-        ICEBERG_VERSION: ${ICEBERG_VERSION}
         DEBEZIUM_VERSION: ${DEBEZIUM_VERSION}
-    image: nyc-taxi/kafka-connect:${CONFLUENT_VERSION}
+    image: nyc-taxi/debezium:${DEBEZIUM_VERSION}
     container_name: debezium
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped

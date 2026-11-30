@@ -3,13 +3,13 @@ services:
   # Kafka Connect worker that writes CDC topics into Iceberg (Bronze).
   # Kept separate from the Debezium worker so sink failures never affect CDC capture.
   iceberg-sink:
+    # Confluent Kafka Connect + Apache Iceberg sink plugin only
     build:
-      context: ../images/kafka-connect
+      context: ../images/iceberg-sink
       args:
         CONFLUENT_VERSION: ${CONFLUENT_VERSION}
         ICEBERG_VERSION: ${ICEBERG_VERSION}
-        DEBEZIUM_VERSION: ${DEBEZIUM_VERSION}
-    image: nyc-taxi/kafka-connect:${CONFLUENT_VERSION}
+    image: nyc-taxi/iceberg-sink:${ICEBERG_VERSION}
     container_name: iceberg-sink
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped

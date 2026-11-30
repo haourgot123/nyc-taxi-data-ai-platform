@@ -1,8 +1,6 @@
-# Kafka Connect worker image shared by both Connect clusters:
-#   - debezium:     Postgres CDC source (Debezium connector plugin)
-#   - iceberg-sink: Kafka -> Iceberg Bronze (Apache Iceberg sink plugin)
-# The Confluent base ships the Avro converter (Schema Registry), which the Debezium
-# images stopped bundling in 2.0. Each worker loads both plugins but runs only its own.
+# Kafka Connect worker for the lakehouse: Kafka CDC topics -> Iceberg Bronze
+# (Apache Iceberg sink plugin). The Confluent base ships the Avro converter used to
+# decode the Debezium messages through Schema Registry.
 
 ARG CONFLUENT_VERSION=7.9.11
 
@@ -30,12 +28,6 @@ RUN ./gradlew --no-daemon \
       -x test -x integrationTest \
       :iceberg-kafka-connect:iceberg-kafka-connect-runtime:installDist
 
-# ---------- fetch: Debezium Postgres connector plugin ----------
-FROM eclipse-temurin:17-jdk AS debezium
-ARG DEBEZIUM_VERSION=2.7.3.Final
-ADD https://repo1.maven.org/maven2/io/debezium/debezium-connector-postgres/${DEBEZIUM_VERSION}/debezium-connector-postgres-${DEBEZIUM_VERSION}-plugin.tar.gz /tmp/debezium.tar.gz
-RUN mkdir -p /plugins && tar -xzf /tmp/debezium.tar.gz -C /plugins
-
 # ---------- runtime: Confluent Kafka Connect ----------
 FROM confluentinc/cp-kafka-connect:${CONFLUENT_VERSION}
 
@@ -51,5 +43,3 @@ ADD --chmod=755 --checksum=sha256:${JMX_EXPORTER_SHA256} \
 
 COPY --from=iceberg /src/kafka-connect/kafka-connect-runtime/build/install/iceberg-kafka-connect-runtime \
      /usr/share/confluent-hub-components/iceberg-kafka-connect
-COPY --from=debezium /plugins/debezium-connector-postgres \
-     /usr/share/confluent-hub-components/debezium-connector-postgres
