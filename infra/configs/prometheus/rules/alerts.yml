@@ -93,8 +93,13 @@ groups:
     rules:
       # The sink commits to Iceberg every 5 minutes and each commit brings the lag
       # close to 0. Lag that never drops in 15 minutes means commits have stopped.
+      # Only judged with >= 75% of the samples (15s scrapes = 60 per 15m): when the
+      # host sleeps, the few samples taken in short wake-ups all show a high lag
+      # because the sink cannot finish a commit cycle, which is not a sink failure.
       - alert: IcebergSinkNotCommitting
-        expr: min_over_time(kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}[15m]) > 5000
+        expr: |
+          min_over_time(kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}[15m]) > 5000
+          and count_over_time(kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}[15m]) > 45
         labels:
           severity: critical
         annotations:
@@ -135,12 +140,17 @@ groups:
 
       # A counter series that appears for the first time is invisible to increase(),
       # so "new in the window" (X unless X offset w) is checked too: the first failure
-      # after an exporter restart still alerts.
+      # after an exporter restart still alerts. That check only counts when the Airflow
+      # exporter was actually scraped 30m ago; otherwise a gap in the data (host asleep,
+      # Prometheus down) would look like a brand-new series.
       - alert: AirflowDagRunFailed
         expr: |
           (increase(airflow_dagrun_duration_seconds_count{state="failed"}[30m]) > 0)
-          or (airflow_dagrun_duration_seconds_count{state="failed"}
+          or (
+            (airflow_dagrun_duration_seconds_count{state="failed"}
               unless airflow_dagrun_duration_seconds_count{state="failed"} offset 30m)
+            and on() present_over_time(up{job="airflow"}[5m] offset 30m)
+          )
         labels:
           severity: warning
         annotations:
@@ -149,7 +159,10 @@ groups:
       - alert: AirflowTaskFailed
         expr: |
           (increase(airflow_ti_failures_total[30m]) > 0)
-          or (airflow_ti_failures_total unless airflow_ti_failures_total offset 30m)
+          or (
+            (airflow_ti_failures_total unless airflow_ti_failures_total offset 30m)
+            and on() present_over_time(up{job="airflow"}[5m] offset 30m)
+          )
         labels:
           severity: warning
         annotations:

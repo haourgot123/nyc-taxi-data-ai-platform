@@ -1,0 +1,84 @@
+# Unit tests for the alert rules. Run: make prometheus-test
+# Each case feeds synthetic series and checks which alerts fire at a given time.
+# "_" in a series means no sample (e.g. the host was asleep, nothing was scraped).
+rule_files:
+  - ../rules/alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------- AirflowTaskFailed ----------
+  # First failure after an exporter restart: the counter series appears at 40m
+  # with value 1. increase() cannot see it, the "new series" branch must.
+  - name: airflow task failure on a brand-new counter series alerts
+    interval: 1m
+    input_series:
+      - series: 'up{job="airflow", instance="statsd-exporter:9102"}'
+        values: '1x60'
+      - series: 'airflow_ti_failures_total{job="airflow", instance="statsd-exporter:9102"}'
+        values: '_x40 1x20'
+    alert_rule_test:
+      - eval_time: 45m
+        alertname: AirflowTaskFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: airflow
+              instance: statsd-exporter:9102
+            exp_annotations:
+              summary: "An Airflow task failed in the last 30 minutes (see the Airflow UI)"
+
+  # Host asleep from 20m to 35m: no series were scraped at all. At 55m the
+  # "30 minutes ago" lookup lands in the gap; that must not count as a new series.
+  - name: airflow data gap from host sleep does not alert
+    interval: 1m
+    input_series:
+      - series: 'up{job="airflow", instance="statsd-exporter:9102"}'
+        values: '1x20 _x15 1x30'
+      - series: 'airflow_ti_failures_total{job="airflow", instance="statsd-exporter:9102"}'
+        values: '1x20 _x15 1x30'
+    alert_rule_test:
+      - eval_time: 55m
+        alertname: AirflowTaskFailed
+        exp_alerts: []
+
+  # ---------- IcebergSinkNotCommitting ----------
+  # Commits stopped: lag only grows, scraped every 15s.
+  - name: sink lag stuck high with full samples alerts
+    interval: 15s
+    input_series:
+      - series: 'kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}'
+        values: '6000+100x80'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IcebergSinkNotCommitting
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              group_id: connect-iceberg-sink-bronze
+              topic_name: cdc.public.trips
+            exp_annotations:
+              summary: "Iceberg sink has not committed to Bronze for 15 minutes (lag 8100)"
+
+  # Host mostly asleep: a few high samples from short wake-ups only.
+  - name: sink lag from sparse samples during host sleep does not alert
+    interval: 1m
+    input_series:
+      - series: 'kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}'
+        values: '13000 _x5 15000 _x5 19000 _x5 20000'
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: IcebergSinkNotCommitting
+        exp_alerts: []
+
+  # Normal operation, scraped every 15s: lag climbs for 5 minutes (20 samples) and
+  # drops back to ~0 at each commit.
+  - name: sink lag with regular commits does not alert
+    interval: 15s
+    input_series:
+      - series: 'kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze", topic_name="cdc.public.trips"}'
+        values: '100+800x19 100+800x19 100+800x19 100+800x19 100'
+    alert_rule_test:
+      - eval_time: 20m
+        alertname: IcebergSinkNotCommitting
+        exp_alerts: []
