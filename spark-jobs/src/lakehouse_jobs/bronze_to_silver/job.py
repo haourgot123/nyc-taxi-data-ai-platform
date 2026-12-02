@@ -1,5 +1,8 @@
 """Bronze -> Silver: dedup CDC events, clean, enrich and upsert into silver tables.
 
+Each run reads only the Bronze rows appended since the last processed Bronze snapshot
+(see common/watermark.py), so it does not depend on Kafka offsets.
+
 Upserts use the DataFrame API only: the affected days of silver.trips are read, merged
 with the batch in memory (`apply_changes`) and written back with
 `writeTo().overwrite(<those days>)`, which replaces exactly those partitions.
@@ -12,25 +15,13 @@ from pyspark.sql import functions as F
 
 from lakehouse_jobs import ddl
 from lakehouse_jobs.bronze_to_silver import transforms as T
+from lakehouse_jobs.common import watermark
 
 log = logging.getLogger(__name__)
 
+JOB = "bronze_to_silver"
 BRONZE_TRIPS = "bronze.trips"
 BRONZE_TAXI_ZONES = "bronze.taxi_zones"
-
-
-def _watermark(spark: SparkSession):
-    """Highest Bronze offset already handled, derived from the Silver data itself.
-
-    Rejected rows count too, otherwise they would be re-read on every run. If the last
-    events were deletes their offset is not stored, so they are simply re-applied (no-op).
-    """
-    offsets = (
-        spark.table(ddl.SILVER_TRIPS)
-        .select("_bronze_offset")
-        .unionByName(spark.table(ddl.SILVER_TRIPS_QUARANTINE).select("_bronze_offset"))
-    )
-    return offsets.agg(F.max("_bronze_offset")).first()[0]
 
 
 def _refresh_zones(spark: SparkSession) -> None:
@@ -77,12 +68,15 @@ def _upsert_trips(spark: SparkSession, upserts: DataFrame, deletes: DataFrame) -
 
 
 def _append_quarantine(spark: SparkSession, rejected: DataFrame) -> None:
-    """Append rejected rows not recorded yet, so re-runs do not duplicate them."""
+    """Append rejected rows not recorded yet, so re-runs do not duplicate them.
+
+    An event is identified by trip + capture time + offset: the offset alone repeats
+    after a Kafka rebuild.
+    """
+    event_key = ["trip_id", "_bronze_ts", "_bronze_offset"]
     quarantine = spark.table(ddl.SILVER_TRIPS_QUARANTINE)
     new_rows = rejected.select(*quarantine.columns).join(
-        quarantine.select("trip_id", "_bronze_offset"),
-        ["trip_id", "_bronze_offset"],
-        "left_anti",
+        quarantine.select(*event_key), event_key, "left_anti"
     )
     new_rows.writeTo(ddl.SILVER_TRIPS_QUARANTINE).append()
 
@@ -91,17 +85,28 @@ def run(spark: SparkSession, full_refresh: bool = False) -> None:
     ddl.ensure_tables(spark)
     _refresh_zones(spark)
 
-    watermark = None if full_refresh else _watermark(spark)
-    bronze = spark.table(BRONZE_TRIPS)
-    if watermark is not None:
-        # Iceberg prunes data files using min/max stats of _cdc.offset
-        bronze = bronze.filter(F.col("_cdc.offset") > watermark)
-    log.info("Reading %s after offset %s", BRONZE_TRIPS, watermark)
+    end = watermark.current_snapshot(spark, BRONZE_TRIPS)
+    if end is None:
+        log.info("%s has no data yet, nothing to do", BRONZE_TRIPS)
+        return
+    start = watermark.start_snapshot(spark, JOB, BRONZE_TRIPS, full_refresh)
+    if start == end.snapshot_id:
+        log.info("No new %s snapshot since %s, nothing to do", BRONZE_TRIPS, start)
+        return
+    log.info(
+        "Reading %s after snapshot %s up to %s (committed %s)",
+        BRONZE_TRIPS,
+        start if start is not None else "<none: whole table>",
+        end.snapshot_id,
+        end.committed_at,
+    )
+    bronze = watermark.read_increment(spark, BRONZE_TRIPS, start, end)
 
     batch = T.standardize_trips(T.latest_per_key(bronze, "trip_id")).cache()
-    max_offset = batch.agg(F.max("_bronze_offset")).first()[0]
-    if max_offset is None:
-        log.info("No new Bronze events, nothing to do")
+    if batch.isEmpty():
+        # Only compaction snapshots since last time: no new rows, just move the bookmark
+        log.info("No new Bronze events, moving the watermark to %s", end.snapshot_id)
+        watermark.save_watermark(spark, JOB, BRONZE_TRIPS, end)
         batch.unpersist()
         return
 
@@ -114,11 +119,14 @@ def run(spark: SparkSession, full_refresh: bool = False) -> None:
 
     _upsert_trips(spark, upserts, deletes)
     _append_quarantine(spark, rejected)
+    # Last, after every write: a crash before this line re-reads the same rows next time,
+    # which the idempotent merge and the quarantine dedup absorb
+    watermark.save_watermark(spark, JOB, BRONZE_TRIPS, end)
 
     ops = {r["_cdc_op"]: r["count"] for r in batch.groupBy("_cdc_op").count().collect()}
     log.info(
-        "Processed batch up to offset %s: events by op=%s, rejected=%s",
-        max_offset,
+        "Processed Bronze up to snapshot %s: events by op=%s, rejected=%s",
+        end.snapshot_id,
         ops,
         rejected.count(),
     )

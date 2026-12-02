@@ -33,9 +33,10 @@ BRONZE = T.StructType(
 PICKUP = datetime(2024, 1, 1, 8, 0, 0)
 DROPOFF = datetime(2024, 1, 1, 8, 15, 30)
 TS = datetime(2026, 11, 27, 12, 0, 0)
+LATER = datetime(2026, 11, 27, 12, 5, 0)
 
 
-def bronze_row(trip_id=1, offset=1, op="I", **overrides):
+def bronze_row(trip_id=1, offset=1, op="I", ts=TS, **overrides):
     row = {
         "trip_id": trip_id,
         "vendor_id": 2,
@@ -49,7 +50,7 @@ def bronze_row(trip_id=1, offset=1, op="I", **overrides):
         "do_location_id": 236,
         "payment_type": 1,
         **{c: 1.0 for c in tf.MONEY_COLUMNS},
-        "_cdc": (op, TS, offset),
+        "_cdc": (op, ts, offset),
     }
     row.update(overrides)
     return tuple(row[f.name] for f in BRONZE.fields)
@@ -59,12 +60,12 @@ def bronze_df(spark, rows):
     return spark.createDataFrame(rows, BRONZE)
 
 
-def test_latest_per_key_keeps_highest_offset(spark):
+def test_latest_per_key_keeps_newest_event(spark):
     df = bronze_df(
         spark,
         [
             bronze_row(trip_id=1, offset=10, tip_amount=1.0),
-            bronze_row(trip_id=1, offset=12, op="U", tip_amount=3.0),
+            bronze_row(trip_id=1, offset=12, op="U", ts=LATER, tip_amount=3.0),
             bronze_row(trip_id=2, offset=11),
         ],
     )
@@ -72,6 +73,31 @@ def test_latest_per_key_keeps_highest_offset(spark):
     assert set(out) == {1, 2}
     assert out[1]["_cdc"]["offset"] == 12
     assert out[1]["tip_amount"] == 3.0
+
+
+def test_latest_per_key_survives_kafka_offset_reset(spark):
+    # Kafka cluster rebuilt between the two events: the newer one has a smaller offset
+    df = bronze_df(
+        spark,
+        [
+            bronze_row(trip_id=1, offset=5000, tip_amount=1.0),
+            bronze_row(trip_id=1, offset=3, op="U", ts=LATER, tip_amount=3.0),
+        ],
+    )
+    (row,) = tf.latest_per_key(df, "trip_id").collect()
+    assert row["tip_amount"] == 3.0
+
+
+def test_latest_per_key_breaks_same_millisecond_ties_by_offset(spark):
+    df = bronze_df(
+        spark,
+        [
+            bronze_row(trip_id=1, offset=10, tip_amount=1.0),
+            bronze_row(trip_id=1, offset=11, op="U", tip_amount=3.0),
+        ],
+    )
+    (row,) = tf.latest_per_key(df, "trip_id").collect()
+    assert row["tip_amount"] == 3.0
 
 
 def test_standardize_preserves_wall_clock_and_casts(spark):
@@ -174,7 +200,14 @@ def test_enrich_adds_zone_names_and_payment_label(spark):
 
 # ---------- upsert without MERGE ----------
 
-UPSERT_COLUMNS = ["trip_id", "tip_amount", "_bronze_offset"]
+UPSERT_COLUMNS = ["trip_id", "tip_amount", "_bronze_offset", "_bronze_ts"]
+CURRENT_SCHEMA = "trip_id BIGINT, tip_amount DOUBLE, _bronze_offset BIGINT, _bronze_ts TIMESTAMP"
+UPSERT_SCHEMA = CURRENT_SCHEMA + ", _cdc_op STRING"
+DELETE_SCHEMA = "trip_id BIGINT, _cdc_op STRING, _bronze_offset BIGINT, _bronze_ts TIMESTAMP"
+
+
+def _at(minute):
+    return datetime(2026, 11, 27, 12, minute, 0)
 
 
 def _rows(df):
@@ -183,34 +216,38 @@ def _rows(df):
 
 def test_apply_changes_upserts_deletes_and_ignores_stale_events(spark):
     current = spark.createDataFrame(
-        [(1, 1.0, 10), (2, 2.0, 20), (3, 3.0, 30)],
-        "trip_id BIGINT, tip_amount DOUBLE, _bronze_offset BIGINT",
+        [(1, 1.0, 10, _at(1)), (2, 2.0, 20, _at(2)), (3, 3.0, 30, _at(3))], CURRENT_SCHEMA
     )
     upserts = spark.createDataFrame(
         [
-            (1, 9.0, 40, "U"),  # newer -> replaces
-            (3, 0.0, 25, "U"),  # older than stored -> ignored
-            (4, 4.0, 41, "I"),  # new trip -> inserted
+            (1, 9.0, 40, _at(4), "U"),  # newer -> replaces
+            (3, 0.0, 25, _at(2), "U"),  # older than stored -> ignored
+            (4, 4.0, 41, _at(4), "I"),  # new trip -> inserted
         ],
-        "trip_id BIGINT, tip_amount DOUBLE, _bronze_offset BIGINT, _cdc_op STRING",
+        UPSERT_SCHEMA,
     )
-    deletes = spark.createDataFrame(
-        [(2, "D", 42)], "trip_id BIGINT, _cdc_op STRING, _bronze_offset BIGINT"
-    )
+    deletes = spark.createDataFrame([(2, "D", 42, _at(5))], DELETE_SCHEMA)
     out = tf.apply_changes(current, upserts, deletes, UPSERT_COLUMNS)
     assert _rows(out) == [(1, 9.0, 40), (3, 3.0, 30), (4, 4.0, 41)]
 
 
-def test_apply_changes_is_idempotent(spark):
+def test_apply_changes_survives_kafka_offset_reset(spark):
+    # Stored rows came from the old Kafka cluster (large offsets); the new cluster
+    # restarted at 0, so newer events carry smaller offsets but later capture times
     current = spark.createDataFrame(
-        [(1, 9.0, 40)], "trip_id BIGINT, tip_amount DOUBLE, _bronze_offset BIGINT"
+        [(1, 1.0, 5000, _at(1)), (2, 2.0, 5001, _at(1))], CURRENT_SCHEMA
     )
+    upserts = spark.createDataFrame([(1, 9.0, 3, _at(9), "U")], UPSERT_SCHEMA)
+    deletes = spark.createDataFrame([(2, "D", 4, _at(9))], DELETE_SCHEMA)
+    out = tf.apply_changes(current, upserts, deletes, UPSERT_COLUMNS)
+    assert _rows(out) == [(1, 9.0, 3)]
+
+
+def test_apply_changes_is_idempotent(spark):
+    current = spark.createDataFrame([(1, 9.0, 40, _at(4))], CURRENT_SCHEMA)
     # Re-applying the event that produced the stored row changes nothing
-    upserts = spark.createDataFrame(
-        [(1, 9.0, 40, "U")],
-        "trip_id BIGINT, tip_amount DOUBLE, _bronze_offset BIGINT, _cdc_op STRING",
-    )
-    deletes = spark.createDataFrame([], "trip_id BIGINT, _cdc_op STRING, _bronze_offset BIGINT")
+    upserts = spark.createDataFrame([(1, 9.0, 40, _at(4), "U")], UPSERT_SCHEMA)
+    deletes = spark.createDataFrame([], DELETE_SCHEMA)
     assert _rows(tf.apply_changes(current, upserts, deletes, UPSERT_COLUMNS)) == [(1, 9.0, 40)]
 
 

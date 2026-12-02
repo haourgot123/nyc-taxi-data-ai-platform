@@ -22,6 +22,7 @@ COMPACT_TABLES = ["bronze.trips", ddl.SILVER_TRIPS]
 EXPIRE_TABLES = (
     ["bronze.trips", "bronze.taxi_zones"]
     + [ddl.SILVER_TRIPS, ddl.SILVER_TRIPS_QUARANTINE, ddl.SILVER_TAXI_ZONES]
+    + [ddl.PIPELINE_WATERMARKS]
     + list(ddl.GOLD_DIMS)
     + list(ddl.GOLD_MARTS)
 )

@@ -27,13 +27,26 @@ MAX_SPEED_MPH = 80
 VALID_LOCATION_RANGE = (1, 265)
 
 
+# Event order for one key: Debezium's capture time first, Kafka offset only to break a
+# tie within the same millisecond. The offset alone is not enough: it restarts at 0 when
+# the Kafka cluster is rebuilt, so a newer event could look older than a stored one.
+# Debezium reads the WAL in commit order, so capture time follows the source order.
+# (Column names, not Column objects: those need an active SparkContext at import time.)
+BRONZE_EVENT_ORDER = ["_cdc.ts", "_cdc.offset"]
+SILVER_EVENT_ORDER = ["_bronze_ts", "_bronze_offset"]
+
+
+def _newest_first(columns: List[str]) -> List[Column]:
+    return [F.col(c).desc() for c in columns]
+
+
 def latest_per_key(df: DataFrame, key: str) -> DataFrame:
-    """Keep only the newest CDC event per key (highest Kafka offset).
+    """Keep only the newest CDC event per key (see BRONZE_EVENT_ORDER).
 
     Within one batch a row may have been inserted and then updated; only the final
     state should reach Silver.
     """
-    w = Window.partitionBy(key).orderBy(F.col("_cdc.offset").desc())
+    w = Window.partitionBy(key).orderBy(*_newest_first(BRONZE_EVENT_ORDER))
     return df.withColumn("_rn", F.row_number().over(w)).filter("_rn = 1").drop("_rn")
 
 
@@ -106,7 +119,9 @@ def split_valid_rejected(df: DataFrame) -> Tuple[DataFrame, DataFrame, DataFrame
 
     Delete events carry no row data to validate, so they bypass the quality rules.
     """
-    deletes = df.filter(F.col("_cdc_op") == "D").select("trip_id", "_cdc_op", "_bronze_offset")
+    deletes = df.filter(F.col("_cdc_op") == "D").select(
+        "trip_id", "_cdc_op", "_bronze_offset", "_bronze_ts"
+    )
     checked = add_reject_reasons(df.filter(F.col("_cdc_op") != "D"))
     valid = checked.filter(F.size("reject_reasons") == 0).drop("reject_reasons")
     rejected = checked.filter(F.size("reject_reasons") > 0)
@@ -142,7 +157,7 @@ def apply_changes(
 ) -> DataFrame:
     """Merge CDC changes into the current rows of the affected partitions (DataFrame upsert).
 
-    For each trip_id the version with the highest `_bronze_offset` wins, whether it is the
+    For each trip_id the newest version (SILVER_EVENT_ORDER) wins, whether it is the
     stored row, a newer upsert or a delete. Winning deletes are dropped. Because stale
     events lose against what is already stored, re-applying a batch is a no-op.
     """
@@ -152,7 +167,7 @@ def apply_changes(
         .unionByName(upserts.select(*columns, "_cdc_op"))
         .unionByName(deletes, allowMissingColumns=True)
     )
-    w = Window.partitionBy("trip_id").orderBy(F.col("_bronze_offset").desc())
+    w = Window.partitionBy("trip_id").orderBy(*_newest_first(SILVER_EVENT_ORDER))
     return (
         candidates.withColumn("_rn", F.row_number().over(w))
         .filter((F.col("_rn") == 1) & (F.coalesce(F.col("_cdc_op"), F.lit("")) != "D"))

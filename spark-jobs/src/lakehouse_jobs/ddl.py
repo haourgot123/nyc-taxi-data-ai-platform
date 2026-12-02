@@ -11,6 +11,8 @@ from lakehouse_jobs.common.spark import CATALOG
 SILVER_TRIPS = "silver.trips"
 SILVER_TRIPS_QUARANTINE = "silver.trips_quarantine"
 SILVER_TAXI_ZONES = "silver.taxi_zones"
+# Where each incremental job stopped reading its source (see common/watermark.py)
+PIPELINE_WATERMARKS = "silver.pipeline_watermarks"
 GOLD_DIM_ZONE = "gold.dim_zone"
 GOLD_DIM_DATE = "gold.dim_date"
 GOLD_KPI_DAILY = "gold.mart_kpi_daily"
@@ -102,6 +104,19 @@ SILVER_TRIPS_QUARANTINE_SCHEMA = T.StructType(
     + _MONEY_FIELDS
     + _fields(("reject_reasons", T.ArrayType(T.StringType())))
     + _LINEAGE_FIELDS
+)
+
+# One row per (job, source table): the last source snapshot the job fully processed.
+# Partitioned by job so each job overwrites only its own rows.
+PIPELINE_WATERMARKS_SCHEMA = T.StructType(
+    _fields(
+        ("job", T.StringType()),
+        ("source_table", T.StringType()),
+        ("snapshot_id", T.LongType()),
+        # When that source snapshot was committed: how fresh the job's output is
+        ("snapshot_committed_at", T.TimestampType()),
+        ("updated_at", T.TimestampType()),
+    )
 )
 
 # ---------- Gold ----------
@@ -319,6 +334,7 @@ def ensure_tables(spark: SparkSession) -> None:
     _create_table(spark, SILVER_TAXI_ZONES, SILVER_TAXI_ZONES_SCHEMA)
     _create_table(spark, SILVER_TRIPS, SILVER_TRIPS_SCHEMA, [F.days("pickup_datetime")])
     _create_table(spark, SILVER_TRIPS_QUARANTINE, SILVER_TRIPS_QUARANTINE_SCHEMA)
+    _create_table(spark, PIPELINE_WATERMARKS, PIPELINE_WATERMARKS_SCHEMA, [F.col("job")])
     for name, schema in GOLD_DIMS.items():
         _create_table(spark, name, schema)
     for name, schema in GOLD_MARTS.items():
