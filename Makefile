@@ -1,15 +1,33 @@
 CDC_CONNECTOR := ./scripts/cdc-connector.sh
 ICEBERG_SINK := ./scripts/iceberg-sink.sh
-SPARK_RUN := docker compose -f infra/dockers/compose.yaml run --rm spark-jobs
+COMPOSE := docker compose -f infra/dockers/compose.yaml
+SPARK_RUN := $(COMPOSE) run --rm spark-jobs
 
-.PHONY: lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
+.PHONY: deploy status simulator \
+        lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
         trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger \
         grafana-dashboards prometheus-test prometheus-reload
 
+# ----- Deploy: the same command for the first install and every update -----
+# Build the images (IMAGE_TAG=local) or pull the CI-built ones (IMAGE_TAG=<git sha>),
+# start the stack, register catalog / connectors / dashboards, then check health.
+# See scripts/deploy.sh
+deploy:
+	@bash ./scripts/deploy.sh deploy
+
+# Containers + connectors at a glance; fails if something is unhealthy
+status:
+	@bash ./scripts/deploy.sh status
+
+# Start the trip simulator: replays NYC taxi trips into the CDC source DB
+simulator:
+	$(COMPOSE) --profile simulator up -d --no-build simulator
+
+# ----- Catalog and connectors: `make deploy` applies them; run one alone to re-apply it -----
 # Create the Lakekeeper warehouse + bronze/silver/gold namespaces (idempotent).
-# Run once after the first `up`, before registering the Iceberg sink
+# Must run before the Iceberg sink is registered
 lakekeeper-bootstrap:
 	@bash ./scripts/lakekeeper-bootstrap.sh
 
@@ -37,7 +55,7 @@ iceberg-sink-delete:
 # Pass ARGS="--full-refresh" to ignore watermarks and reprocess everything.
 # Each run needs ~2GB RAM: stop the simulator / control-center first on small machines.
 spark-build:
-	docker compose -f infra/dockers/compose.yaml --profile spark build spark-jobs
+	$(COMPOSE) --profile spark build spark-jobs
 
 spark-test:
 	$(SPARK_RUN) test

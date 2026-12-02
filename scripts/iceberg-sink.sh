@@ -47,14 +47,31 @@ create_control_topic() {
   echo "Control topic '$CONTROL_TOPIC' ready"
 }
 
+# True when the connector already runs exactly this config. Every PUT is written to
+# the config topic and can restart the connector, so deploys skip identical configs.
+# Compared through /dev/fd, not argv: the config carries credentials
+config_unchanged() {
+  local desired="$1" current
+  current=$(curl -sf "$CONNECT_URL/connectors/$CONNECTOR_NAME/config") || return 1
+  jq -e -n --slurpfile want <(printf '%s' "$desired") --slurpfile have <(printf '%s' "$current") \
+    '($want[0] | del(.name)) == ($have[0] | del(.name))' >/dev/null
+}
+
 register() {
   # The warehouse and the bronze namespace come from `make lakekeeper-bootstrap`
   wait_for "Lakekeeper catalog" "$CATALOG_URL/health"
   create_control_topic
   wait_for "Kafka Connect (iceberg-sink)" "$CONNECT_URL/connectors"
+  local desired
+  desired=$(envsubst "$TEMPLATE_VARS" < "$CONFIG_FILE")
+  if config_unchanged "$desired"; then
+    echo "Connector '$CONNECTOR_NAME' already runs this config"
+    status
+    return
+  fi
   echo "Registering connector '$CONNECTOR_NAME'"
   # PUT is idempotent: creates the connector or updates its config
-  envsubst "$TEMPLATE_VARS" < "$CONFIG_FILE" \
+  printf '%s' "$desired" \
     | curl -sS --fail-with-body -X PUT \
         -H 'Content-Type: application/json' \
         --data @- \
