@@ -11,6 +11,8 @@ Visual rules:
   together with a text label (value mappings), never for ordinary series.
 - Per-container comparisons are meter lists (one bar per row, one color), not
   dozens of colored lines.
+- KPI tiles keep a neutral surface; only the value carries the status color.
+- Four overview KPIs per row, two charts per row, and a short reading guide.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ PROJECT = 'container_label_com_docker_compose_project="nyc-taxi"'
 SERIES = ["#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"]
 # Status palette: reserved for states
 GOOD, WARNING, SERIOUS, CRITICAL = "#0aac23", "#fbb315", "#f18a59", "#dc3c3d"
+MUTED = "#a6adb8"
 # Single hue for meter lists / magnitude
 METER = "#338ced"
 
@@ -80,14 +83,32 @@ def _thresholds(steps: list[tuple[float | None, str]]) -> dict:
     return {"mode": "absolute", "steps": [{"value": v, "color": c} for v, c in steps]}
 
 
-def _value_text(mapping: dict) -> list[dict]:
+def _value_text(mapping: dict, colors: dict | None = None) -> list[dict]:
     """Value -> text mappings, so a status color always comes with a label."""
     return [
         {
             "type": "value",
-            "options": {str(k): {"text": text, "index": i} for i, (k, text) in enumerate(mapping.items())},
+            "options": {
+                str(k): {"text": text, "index": i, **({"color": colors[k]} if colors and k in colors else {})}
+                for i, (k, text) in enumerate(mapping.items())
+            },
         }
     ]
+
+
+def _no_data() -> dict:
+    """Missing measurements must not inherit a healthy green threshold."""
+    return {"type": "special", "options": {"match": "null", "result": {"text": "No data", "color": MUTED}}}
+
+
+def guide(title: str, content: str) -> dict:
+    """A compact, native Markdown introduction; no custom CSS or plugins."""
+    return {
+        "type": "text",
+        "title": "",
+        "transparent": True,
+        "options": {"mode": "markdown", "content": f"### {title}\n\n{content}"},
+    }
 
 
 def stat(
@@ -101,10 +122,16 @@ def stat(
     description: str = "",
     decimals: int | None = None,
 ) -> dict:
-    """Stat tile: one current value, colored by state, optionally with a sparkline."""
-    defaults: dict = {"unit": unit, "color": {"mode": "thresholds"}, "thresholds": _thresholds(steps)}
+    """Quiet KPI tile: a readable current value and an optional trend."""
+    defaults: dict = {
+        "unit": unit,
+        "color": {"mode": "thresholds"},
+        "thresholds": _thresholds(steps),
+        "noValue": "No data",
+        "mappings": [_no_data()],
+    }
     if texts:
-        defaults["mappings"] = _value_text(texts)
+        defaults["mappings"] += _value_text(texts, colors={-1: MUTED})
     if decimals is not None:
         defaults["decimals"] = decimals
     return {
@@ -116,11 +143,12 @@ def stat(
         "fieldConfig": {"defaults": defaults, "overrides": []},
         "options": {
             "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
-            "colorMode": "background",
+            "colorMode": "value",
             "graphMode": "area" if sparkline else "none",
             "justifyMode": "center",
             "textMode": "value",
             "wideLayout": True,
+            "text": {"valueSize": 32},
         },
     }
 
@@ -135,19 +163,24 @@ def timeseries(
     threshold_line: tuple[float, str] | None = None,
     bars: bool = False,
     legend_values: bool = False,
+    max_value: float | None = None,
 ) -> dict:
     """Time series. `series` = [(expr, legend, color)]; colors are pinned per legend."""
     custom: dict = {
         "drawStyle": "bars" if bars else "line",
         "lineWidth": 2,
-        "fillOpacity": 70 if stack or bars else (12 if len(series) == 1 else 0),
+        "fillOpacity": 35 if stack else (60 if bars else (10 if len(series) == 1 else 0)),
         "showPoints": "never",
-        "spanNulls": True,
+        "spanNulls": False,
+        "axisBorderShow": False,
+        "axisColorMode": "text",
         "axisSoftMin": 0,
         "stacking": {"mode": "normal" if stack else "none", "group": "A"},
-        "thresholdsStyle": {"mode": "line+area" if threshold_line else "off"},
+        "thresholdsStyle": {"mode": "dashed" if threshold_line else "off"},
     }
     defaults: dict = {"unit": unit, "custom": custom, "color": {"mode": "fixed", "fixedColor": series[0][2]}}
+    if max_value is not None:
+        custom["axisSoftMax"] = max_value
     if threshold_line:
         value, color = threshold_line
         # Transparent below the limit; the limit itself is drawn as a status line
@@ -167,12 +200,12 @@ def timeseries(
         "targets": [_target(e, legend, chr(ord("A") + i)) for i, (e, legend, _) in enumerate(series)],
         "fieldConfig": {"defaults": defaults, "overrides": overrides},
         "options": {
-            # A single series is named by the title; a legend appears from two series
+            # Keep the latest value visible without requiring a hover.
             "legend": {
-                "showLegend": len(series) > 1,
-                "displayMode": "table" if legend_values else "list",
+                "showLegend": True,
+                "displayMode": "table",
                 "placement": "bottom",
-                "calcs": ["lastNotNull", "mean"] if legend_values else [],
+                "calcs": ["lastNotNull", "mean"] if legend_values else ["lastNotNull"],
             },
             "tooltip": {"mode": "multi", "sort": "desc"},
         },
@@ -197,6 +230,8 @@ def meter_list(
         "min": 0,
         "color": {"mode": "thresholds"},
         "thresholds": _thresholds(steps or [(None, METER)]),
+        "noValue": "No data",
+        "mappings": [_no_data()],
     }
     if max_value is not None:
         defaults["max"] = max_value
@@ -219,8 +254,8 @@ def meter_list(
             "namePlacement": "left",
             "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False},
             "minVizHeight": 16,
-            "maxVizHeight": 22,
-            "text": {"titleSize": 13, "valueSize": 13},
+            "maxVizHeight": 26,
+            "text": {"titleSize": 14, "valueSize": 14},
         },
     }
 
@@ -237,7 +272,7 @@ def alerts_table() -> dict:
             "defaults": {"noValue": "No firing alerts", "custom": {"align": "left"}},
             "overrides": [
                 {
-                    "matcher": {"id": "byName", "options": "severity"},
+                    "matcher": {"id": "byName", "options": "Severity"},
                     "properties": [
                         {"id": "custom.cellOptions", "value": {"type": "color-text"}},
                         {
@@ -262,10 +297,18 @@ def alerts_table() -> dict:
                 "options": {
                     "excludeByName": {"Time": True, "Value": True, "__name__": True, "alertstate": True},
                     "indexByName": {"alertname": 0, "severity": 1},
+                    "renameByName": {
+                        "alertname": "Alert",
+                        "severity": "Severity",
+                        "job": "Service",
+                        "instance": "Instance",
+                        "connector": "Connector",
+                        "name": "Container",
+                    },
                 },
             }
         ],
-        "options": {"showHeader": True, "cellHeight": "sm"},
+        "options": {"showHeader": True, "cellHeight": "md", "sortBy": [{"displayName": "Severity", "desc": False}]},
     }
 
 
@@ -277,12 +320,23 @@ def dashboard(uid: str, title: str, description: str, layout: Layout) -> dict:
         "tags": ["nyc-taxi"],
         "timezone": "browser",
         "refresh": "30s",
-        "time": {"from": "now-6h", "to": "now"},
+        "time": {"from": "now-1h", "to": "now"},
+        "timepicker": {"refresh_intervals": ["15s", "30s", "1m", "5m"]},
         "schemaVersion": 41,
         "editable": False,
         "graphTooltip": 1,  # shared crosshair across panels
         "links": [
-            {"type": "dashboards", "tags": ["nyc-taxi"], "asDropdown": False, "title": "NYC Taxi", "includeVars": False}
+            {
+                "type": "link",
+                "title": label,
+                "url": f"/d/{target}",
+                "icon": "dashboard",
+                "keepTime": True,
+                "includeVars": False,
+                "targetBlank": False,
+            }
+            for target, label in [("nyc-taxi-overview", "Pipeline overview"), ("nyc-taxi-infra", "Infrastructure")]
+            if target != uid
         ],
         "panels": layout.panels,
     }
@@ -293,16 +347,26 @@ def dashboard(uid: str, title: str, description: str, layout: Layout) -> dict:
 # ---------------------------------------------------------------------------
 def platform_overview() -> dict:
     lay = Layout()
-    lay.row("Health")
+    lay.add(
+        guide(
+            "NYC Taxi · Pipeline health",
+            "Postgres → Debezium → Kafka → Iceberg Bronze → Silver / Gold\n\n"
+            "**Read first:** health → freshness → throughput. "
+            "Bronze commits every **5 min**; Silver / Gold refresh every **30 min**.",
+        ),
+        24,
+        4,
+    )
+    lay.row("01 · Service health")
     lay.add(
         stat(
-            "Alerts firing",
+            "Active alerts",
             'count(ALERTS{alertstate="firing"}) or vector(0)',
             steps=[(None, GOOD), (1, CRITICAL)],
-            texts={0: "None"},
+            texts={0: "All clear"},
             description="Alert rules currently firing; details in the table at the bottom.",
         ),
-        3,
+        6,
         4,
     )
     lay.add(
@@ -313,40 +377,42 @@ def platform_overview() -> dict:
             texts={0: "All up"},
             description="Components Prometheus cannot scrape.",
         ),
-        3,
+        6,
         4,
     )
     lay.add(
         stat(
-            "Tasks running",
+            "Connector tasks",
             'sum(kafka_connect_connector_tasks{state="running"}) or vector(0)',
             steps=[(None, CRITICAL), (2, GOOD)],
+            texts={0: "0 / 2 running", 1: "1 / 2 running", 2: "2 / 2 running"},
             description="Expected 2: the Debezium source and the Iceberg sink.",
         ),
-        3,
+        6,
         4,
     )
     lay.add(
         stat(
-            "CDC source",
+            "Source connection",
             'max(debezium_postgres_connected{context="streaming"}) or vector(0)',
             steps=[(None, CRITICAL), (1, GOOD)],
             texts={0: "Disconnected", 1: "Connected"},
             description="Debezium streaming connection to the source database.",
         ),
-        3,
+        6,
         4,
     )
+    lay.row("02 · Freshness & delivery")
     lay.add(
         stat(
             "CDC delay",
             'max(debezium_postgres_millisecondsbehindsource{context="streaming"})',
             unit="ms",
             steps=[(None, GOOD), (60000, WARNING), (300000, CRITICAL)],
-            sparkline=True,
-            description="How far Debezium is behind the latest change in Postgres.",
+            texts={-1: "Not available"},
+            description="Debezium delay. Warning at 1 min; critical at 5 min. A reported -1 means delay is unavailable.",
         ),
-        3,
+        6,
         4,
     )
     lay.add(
@@ -360,24 +426,24 @@ def platform_overview() -> dict:
                 "5 minutes, so a sawtooth up to ~25k is normal."
             ),
         ),
-        3,
+        6,
         4,
     )
     lay.add(
         stat(
-            "Slot WAL",
+            "Retained WAL",
             'max(pg_replication_slots_pg_wal_lsn_diff{slot_name="debezium_cdc"})',
             unit="bytes",
             steps=[(None, GOOD), (1024**3, WARNING), (2 * 1024**3, CRITICAL)],
             sparkline=True,
             description="WAL Postgres keeps until Debezium confirms it; the slot is dropped at 8GB.",
         ),
-        3,
+        6,
         4,
     )
     lay.add(
         stat(
-            "Runs OK (2h)",
+            "Successful runs · 2h",
             # increase() misses a counter's first value, so series that appeared within
             # the window are added in full
             '(sum(increase(airflow_dagrun_duration_seconds_count{dag_id="lakehouse_refresh", state="success"}[2h])) or vector(0))'
@@ -387,14 +453,14 @@ def platform_overview() -> dict:
             decimals=0,
             description="Successful lakehouse_refresh runs in the last 2 hours (scheduled every 30 min, so ~4).",
         ),
-        3,
+        6,
         4,
     )
 
-    lay.row("Data flow: Postgres → Kafka → Iceberg Bronze")
+    lay.row("03 · Streaming throughput")
     lay.add(
         timeseries(
-            "Rows per second at each stage",
+            "Event throughput · rows/s",
             [
                 (
                     'sum(rate(kafka_connect_source_record_write_total{connector="debezium-postgres-cdc"}[5m]))',
@@ -403,7 +469,7 @@ def platform_overview() -> dict:
                 ),
                 (
                     'sum(rate(kafka_server_brokertopicmetrics_messagesinpersec_total{topic="cdc.public.trips"}[5m]))',
-                    "Kafka topic cdc.public.trips",
+                    "Kafka · trips",
                     SERIES[1],
                 ),
                 (
@@ -412,7 +478,7 @@ def platform_overview() -> dict:
                     SERIES[2],
                 ),
             ],
-            unit="short",
+            unit="suffix: rows/s",
             legend_values=True,
             description="All three lines should overlap (the legend shows each value): a gap means a stage is falling behind.",
         ),
@@ -421,7 +487,7 @@ def platform_overview() -> dict:
     )
     lay.add(
         timeseries(
-            "Events not yet committed to Bronze",
+            "Bronze backlog · events",
             [
                 (
                     'sum(kminion_kafka_consumer_group_topic_lag{group_id="connect-iceberg-sink-bronze"})',
@@ -430,15 +496,19 @@ def platform_overview() -> dict:
                 )
             ],
             description="Drops to ~0 at every Iceberg commit (5 min). A line that keeps rising means commits stopped.",
+            threshold_line=(200000, CRITICAL),
         ),
         12,
         8,
     )
+    lay.row("04 · Replication pressure")
     lay.add(
         timeseries(
-            "CDC delay (Debezium behind Postgres)",
-            [('max(debezium_postgres_millisecondsbehindsource{context="streaming"})', "Delay", SERIES[0])],
+            "Source delay",
+            [('max(debezium_postgres_millisecondsbehindsource{context="streaming"} >= 0)', "Delay", SERIES[0])],
             unit="ms",
+            threshold_line=(300000, CRITICAL),
+            description="Debezium behind Postgres; dashed line at 5 min. Unavailable (-1) measurements are omitted.",
         ),
         12,
         7,
@@ -455,7 +525,7 @@ def platform_overview() -> dict:
         7,
     )
 
-    lay.row("Lakehouse and orchestration")
+    lay.row("05 · Lakehouse & orchestration")
     task_results = meter_list(
         "Airflow task results (24h)",
         # Airflow 3 emits success / failure counters without task labels
@@ -474,10 +544,10 @@ def platform_overview() -> dict:
         }
         for state, color in [("success", GOOD), ("failed", CRITICAL)]
     ]
-    lay.add(task_results, 6, 8)
+    lay.add(task_results, 12, 8)
     lay.add(
         timeseries(
-            "lakehouse_refresh duration",
+            "Lakehouse refresh · duration",
             [
                 (
                     'sum(rate(airflow_dagrun_duration_seconds_sum{dag_id="lakehouse_refresh", state="success"}[1h]))'
@@ -489,7 +559,7 @@ def platform_overview() -> dict:
             unit="s",
             description="Bronze → Silver → Gold + quality checks, successful runs only.",
         ),
-        6,
+        12,
         8,
     )
     lay.add(
@@ -498,24 +568,24 @@ def platform_overview() -> dict:
             [
                 (
                     'sum(rate(axum_http_requests_total{job="lakekeeper", status=~"2.."}[5m])) or vector(0)',
-                    "2xx",
+                    "2xx · success",
                     GOOD,
                 ),
                 (
                     'sum(rate(axum_http_requests_total{job="lakekeeper", status=~"4.."}[5m]))',
-                    "4xx",
+                    "4xx · client errors",
                     WARNING,
                 ),
                 (
                     'sum(rate(axum_http_requests_total{job="lakekeeper", status=~"5.."}[5m]))',
-                    "5xx",
+                    "5xx · server errors",
                     CRITICAL,
                 ),
             ],
             unit="reqps",
             description="Catalog API calls from the sink, Spark and Trino. 4xx includes normal 'table not found' checks.",
         ),
-        6,
+        12,
         8,
     )
     lay.add(
@@ -527,12 +597,22 @@ def platform_overview() -> dict:
             ],
             description="Queries from Superset dashboards and Airflow quality checks.",
         ),
-        6,
+        12,
         8,
     )
 
-    lay.row("Alerts")
-    lay.add(alerts_table(), 24, 7)
+    lay.row("06 · Alerts & scrape availability")
+    targets = meter_list(
+        "Metrics targets · current state",
+        'sort(label_replace(min by (job, instance) (up), "target", "$1", "instance", "([^:]+):.*"))',
+        "{{target}}",
+        max_value=1,
+        steps=[(None, CRITICAL), (1, GOOD)],
+        description="Prometheus scrape availability only. UP means metrics are reachable; check the pipeline KPIs for application health.",
+    )
+    targets["fieldConfig"]["defaults"]["mappings"] += _value_text({0: "DOWN", 1: "UP"})
+    lay.add(targets, 12, 10)
+    lay.add(alerts_table(), 12, 10)
     return dashboard(
         "nyc-taxi-overview",
         "Platform overview",
@@ -556,7 +636,17 @@ COMPONENTS = [
 
 def infrastructure() -> dict:
     lay = Layout()
-    lay.row("Host and containers")
+    lay.add(
+        guide(
+            "NYC Taxi · Infrastructure",
+            "Docker host / containers / JVMs / Kafka\n\n"
+            "**Read first:** host capacity → container health → resource usage. "
+            "CPU is measured in **cores**; memory is the container **working set**.",
+        ),
+        24,
+        4,
+    )
+    lay.row("01 · Host capacity")
     lay.add(
         stat(
             "Docker disk free",
@@ -565,21 +655,35 @@ def infrastructure() -> dict:
             steps=[(None, CRITICAL), (0.15, WARNING), (0.3, GOOD)],
             description="Free space on the Docker VM disk (images, volumes, Kafka data).",
         ),
-        4,
+        8,
         4,
     )
     lay.add(
         stat(
-            "VM memory used",
-            "1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+            "Memory used",
+            "max(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
             unit="percentunit",
             steps=[(None, GOOD), (0.8, WARNING), (0.9, CRITICAL)],
             sparkline=True,
             description="Memory used inside the Docker VM, all containers included.",
         ),
-        4,
+        8,
         4,
     )
+    lay.add(
+        stat(
+            "CPU busy",
+            '1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))',
+            unit="percentunit",
+            steps=[(None, GOOD), (0.8, WARNING), (0.95, CRITICAL)],
+            sparkline=True,
+            description="Docker host CPU usage, averaged across cores over 5 min.",
+        ),
+        8,
+        4,
+    )
+
+    lay.row("02 · Container health")
     lay.add(
         stat(
             "Platform containers",
@@ -587,7 +691,7 @@ def infrastructure() -> dict:
             steps=[(None, METER)],
             description="Running containers of the nyc-taxi compose project.",
         ),
-        4,
+        8,
         4,
     )
     lay.add(
@@ -598,7 +702,7 @@ def infrastructure() -> dict:
             decimals=0,
             texts={0: "None"},
         ),
-        4,
+        8,
         4,
     )
     lay.add(
@@ -610,21 +714,11 @@ def infrastructure() -> dict:
             texts={0: "None"},
             description="Container (re)starts, incl. deploys; see the per-container list below.",
         ),
-        4,
-        4,
-    )
-    lay.add(
-        stat(
-            "Host CPU busy",
-            '1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))',
-            unit="percentunit",
-            steps=[(None, GOOD), (0.8, WARNING), (0.95, CRITICAL)],
-            sparkline=True,
-        ),
-        4,
+        8,
         4,
     )
 
+    lay.row("03 · Container resource usage")
     lay.add(
         meter_list(
             "Memory by container",
@@ -641,7 +735,7 @@ def infrastructure() -> dict:
             "CPU by container",
             f"sort_desc(sum by (name) (rate(container_cpu_usage_seconds_total{{{PROJECT}}}[5m])))",
             "{{name}}",
-            unit="none",
+            unit="suffix: cores",
             decimals=2,
             description="CPU cores in use (5-minute average).",
         ),
@@ -663,22 +757,38 @@ def infrastructure() -> dict:
             SERIES[len(COMPONENTS)],
         )
     )
+    lay.row("04 · Resource trends")
     lay.add(
         timeseries(
-            "Memory by component (stacked)",
+            "Host utilization",
+            [
+                ('1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))', "CPU busy", SERIES[0]),
+                ("max(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)", "Memory used", SERIES[1]),
+            ],
+            unit="percentunit",
+            max_value=1,
+            threshold_line=(0.9, WARNING),
+            description="Host CPU and memory on the same 0–100% scale. Dashed guide at 90% utilization.",
+        ),
+        12,
+        9,
+    )
+    lay.add(
+        timeseries(
+            "Memory by component",
             groups,
             unit="bytes",
             stack=True,
             description="The top edge is the platform total; Spark jobs appear while Airflow runs them.",
         ),
-        24,
+        12,
         9,
     )
 
-    lay.row("JVMs and Kafka")
+    lay.row("05 · JVM, storage & restarts")
     lay.add(
         meter_list(
-            "JVM heap used (% of max)",
+            "JVM heap · % of maximum",
             'sort_desc(100 * label_replace(jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"}, "svc", "$1", "instance", "([^:]+):.*"))',
             "{{svc}}",
             unit="percent",
@@ -711,6 +821,7 @@ def infrastructure() -> dict:
         8,
         7,
     )
+    lay.row("06 · Kafka & JVM trends")
     lay.add(
         timeseries(
             "Kafka broker traffic",
@@ -719,6 +830,7 @@ def infrastructure() -> dict:
                 ('sum(rate(kafka_server_brokertopicmetrics_bytesoutpersec_total{topic="_all"}[5m]))', "Bytes out", SERIES[1]),
             ],
             unit="Bps",
+            legend_values=True,
             description="Compressed bytes (Avro + zstd) written by producers and read by consumers.",
         ),
         12,
@@ -733,6 +845,7 @@ def infrastructure() -> dict:
                 ('sum(jvm_memory_used_bytes{area="heap", worker="iceberg-sink"})', "iceberg-sink", SERIES[2]),
             ],
             unit="bytes",
+            legend_values=True,
             description="The saw-tooth is garbage collection; caps: broker 1GB, debezium 512MB, sink 768MB.",
         ),
         12,

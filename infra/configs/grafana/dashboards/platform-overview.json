@@ -8,40 +8,64 @@
   "timezone": "browser",
   "refresh": "30s",
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "15s",
+      "30s",
+      "1m",
+      "5m"
+    ]
   },
   "schemaVersion": 41,
   "editable": false,
   "graphTooltip": 1,
   "links": [
     {
-      "type": "dashboards",
-      "tags": [
-        "nyc-taxi"
-      ],
-      "asDropdown": false,
-      "title": "NYC Taxi",
-      "includeVars": false
+      "type": "link",
+      "title": "Infrastructure",
+      "url": "/d/nyc-taxi-infra",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
     }
   ],
   "panels": [
     {
-      "type": "row",
-      "title": "Health",
-      "collapsed": false,
-      "panels": [],
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "### NYC Taxi \u00b7 Pipeline health\n\nPostgres \u2192 Debezium \u2192 Kafka \u2192 Iceberg Bronze \u2192 Silver / Gold\n\n**Read first:** health \u2192 freshness \u2192 throughput. Bronze commits every **5 min**; Silver / Gold refresh every **30 min**."
+      },
       "id": 1,
       "gridPos": {
         "x": 0,
         "y": 0,
+        "w": 24,
+        "h": 4
+      }
+    },
+    {
+      "type": "row",
+      "title": "01 \u00b7 Service health",
+      "collapsed": false,
+      "panels": [],
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "stat",
-      "title": "Alerts firing",
+      "title": "Active alerts",
       "description": "Alert rules currently firing; details in the table at the bottom.",
       "datasource": {
         "type": "prometheus",
@@ -80,12 +104,23 @@
               }
             ]
           },
+          "noValue": "No data",
           "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
                 "0": {
-                  "text": "None",
+                  "text": "All clear",
                   "index": 0
                 }
               }
@@ -102,17 +137,20 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 2,
+      "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 1,
-        "w": 3,
+        "y": 5,
+        "w": 6,
         "h": 4
       }
     },
@@ -157,7 +195,18 @@
               }
             ]
           },
+          "noValue": "No data",
           "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
@@ -179,23 +228,26 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 3,
+      "id": 4,
       "gridPos": {
-        "x": 3,
-        "y": 1,
-        "w": 3,
+        "x": 6,
+        "y": 5,
+        "w": 6,
         "h": 4
       }
     },
     {
       "type": "stat",
-      "title": "Tasks running",
+      "title": "Connector tasks",
       "description": "Expected 2: the Debezium source and the Iceberg sink.",
       "datasource": {
         "type": "prometheus",
@@ -233,7 +285,37 @@
                 "color": "#0aac23"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "0 / 2 running",
+                  "index": 0
+                },
+                "1": {
+                  "text": "1 / 2 running",
+                  "index": 1
+                },
+                "2": {
+                  "text": "2 / 2 running",
+                  "index": 2
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -245,23 +327,26 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 4,
+      "id": 5,
       "gridPos": {
-        "x": 6,
-        "y": 1,
-        "w": 3,
+        "x": 12,
+        "y": 5,
+        "w": 6,
         "h": 4
       }
     },
     {
       "type": "stat",
-      "title": "CDC source",
+      "title": "Source connection",
       "description": "Debezium streaming connection to the source database.",
       "datasource": {
         "type": "prometheus",
@@ -300,7 +385,18 @@
               }
             ]
           },
+          "noValue": "No data",
           "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
@@ -326,24 +422,40 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 5,
+      "id": 6,
       "gridPos": {
-        "x": 9,
-        "y": 1,
-        "w": 3,
+        "x": 18,
+        "y": 5,
+        "w": 6,
         "h": 4
+      }
+    },
+    {
+      "type": "row",
+      "title": "02 \u00b7 Freshness & delivery",
+      "collapsed": false,
+      "panels": [],
+      "id": 7,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
       }
     },
     {
       "type": "stat",
       "title": "CDC delay",
-      "description": "How far Debezium is behind the latest change in Postgres.",
+      "description": "Debezium delay. Warning at 1 min; critical at 5 min. A reported -1 means delay is unavailable.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -357,8 +469,8 @@
           "refId": "A",
           "expr": "max(debezium_postgres_millisecondsbehindsource{context=\"streaming\"})",
           "legendFormat": "",
-          "instant": false,
-          "range": true,
+          "instant": true,
+          "range": false,
           "format": "time_series"
         }
       ],
@@ -384,7 +496,30 @@
                 "color": "#dc3c3d"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Not available",
+                  "index": 0,
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -396,17 +531,20 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
-        "graphMode": "area",
+        "colorMode": "value",
+        "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 6,
+      "id": 8,
       "gridPos": {
-        "x": 12,
-        "y": 1,
-        "w": 3,
+        "x": 0,
+        "y": 10,
+        "w": 6,
         "h": 4
       }
     },
@@ -454,7 +592,20 @@
                 "color": "#dc3c3d"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -466,23 +617,26 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 7,
+      "id": 9,
       "gridPos": {
-        "x": 15,
-        "y": 1,
-        "w": 3,
+        "x": 6,
+        "y": 10,
+        "w": 6,
         "h": 4
       }
     },
     {
       "type": "stat",
-      "title": "Slot WAL",
+      "title": "Retained WAL",
       "description": "WAL Postgres keeps until Debezium confirms it; the slot is dropped at 8GB.",
       "datasource": {
         "type": "prometheus",
@@ -524,7 +678,20 @@
                 "color": "#dc3c3d"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -536,23 +703,26 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 8,
+      "id": 10,
       "gridPos": {
-        "x": 18,
-        "y": 1,
-        "w": 3,
+        "x": 12,
+        "y": 10,
+        "w": 6,
         "h": 4
       }
     },
     {
       "type": "stat",
-      "title": "Runs OK (2h)",
+      "title": "Successful runs \u00b7 2h",
       "description": "Successful lakehouse_refresh runs in the last 2 hours (scheduled every 30 min, so ~4).",
       "datasource": {
         "type": "prometheus",
@@ -595,6 +765,19 @@
               }
             ]
           },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ],
           "decimals": 0
         },
         "overrides": []
@@ -607,36 +790,39 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 9,
+      "id": 11,
       "gridPos": {
-        "x": 21,
-        "y": 1,
-        "w": 3,
+        "x": 18,
+        "y": 10,
+        "w": 6,
         "h": 4
       }
     },
     {
       "type": "row",
-      "title": "Data flow: Postgres \u2192 Kafka \u2192 Iceberg Bronze",
+      "title": "03 \u00b7 Streaming throughput",
       "collapsed": false,
       "panels": [],
-      "id": 10,
+      "id": 12,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 14,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "timeseries",
-      "title": "Rows per second at each stage",
+      "title": "Event throughput \u00b7 rows/s",
       "description": "All three lines should overlap (the legend shows each value): a gap means a stage is falling behind.",
       "datasource": {
         "type": "prometheus",
@@ -662,7 +848,7 @@
           },
           "refId": "B",
           "expr": "sum(rate(kafka_server_brokertopicmetrics_messagesinpersec_total{topic=\"cdc.public.trips\"}[5m]))",
-          "legendFormat": "Kafka topic cdc.public.trips",
+          "legendFormat": "Kafka \u00b7 trips",
           "instant": false,
           "range": true,
           "format": "time_series"
@@ -682,13 +868,15 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "short",
+          "unit": "suffix: rows/s",
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -722,7 +910,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Kafka topic cdc.public.trips"
+              "options": "Kafka \u00b7 trips"
             },
             "properties": [
               {
@@ -766,17 +954,17 @@
           "sort": "desc"
         }
       },
-      "id": 11,
+      "id": 13,
       "gridPos": {
         "x": 0,
-        "y": 6,
+        "y": 15,
         "w": 12,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "Events not yet committed to Bronze",
+      "title": "Bronze backlog \u00b7 events",
       "description": "Drops to ~0 at every Iceberg commit (5 min). A line that keeps rising means commits stopped.",
       "datasource": {
         "type": "prometheus",
@@ -802,21 +990,36 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "dashed"
             }
           },
           "color": {
             "mode": "fixed",
             "fixedColor": "#338ced"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "transparent"
+              },
+              {
+                "value": 200000,
+                "color": "#dc3c3d"
+              }
+            ]
           }
         },
         "overrides": [
@@ -839,28 +1042,43 @@
       },
       "options": {
         "legend": {
-          "showLegend": false,
-          "displayMode": "list",
+          "showLegend": true,
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 12,
+      "id": 14,
       "gridPos": {
         "x": 12,
-        "y": 6,
+        "y": 15,
         "w": 12,
         "h": 8
       }
     },
     {
+      "type": "row",
+      "title": "04 \u00b7 Replication pressure",
+      "collapsed": false,
+      "panels": [],
+      "id": 15,
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
       "type": "timeseries",
-      "title": "CDC delay (Debezium behind Postgres)",
-      "description": "",
+      "title": "Source delay",
+      "description": "Debezium behind Postgres; dashed line at 5 min. Unavailable (-1) measurements are omitted.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -872,7 +1090,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "max(debezium_postgres_millisecondsbehindsource{context=\"streaming\"})",
+          "expr": "max(debezium_postgres_millisecondsbehindsource{context=\"streaming\"} >= 0)",
           "legendFormat": "Delay",
           "instant": false,
           "range": true,
@@ -885,21 +1103,36 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "off"
+              "mode": "dashed"
             }
           },
           "color": {
             "mode": "fixed",
             "fixedColor": "#338ced"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "transparent"
+              },
+              {
+                "value": 300000,
+                "color": "#dc3c3d"
+              }
+            ]
           }
         },
         "overrides": [
@@ -922,20 +1155,22 @@
       },
       "options": {
         "legend": {
-          "showLegend": false,
-          "displayMode": "list",
+          "showLegend": true,
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 13,
+      "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 14,
+        "y": 24,
         "w": 12,
         "h": 7
       }
@@ -968,16 +1203,18 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
               "group": "A"
             },
             "thresholdsStyle": {
-              "mode": "line+area"
+              "mode": "dashed"
             }
           },
           "color": {
@@ -1018,33 +1255,35 @@
       },
       "options": {
         "legend": {
-          "showLegend": false,
-          "displayMode": "list",
+          "showLegend": true,
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 14,
+      "id": 17,
       "gridPos": {
         "x": 12,
-        "y": 14,
+        "y": 24,
         "w": 12,
         "h": 7
       }
     },
     {
       "type": "row",
-      "title": "Lakehouse and orchestration",
+      "title": "05 \u00b7 Lakehouse & orchestration",
       "collapsed": false,
       "panels": [],
-      "id": 15,
+      "id": 18,
       "gridPos": {
         "x": 0,
-        "y": 21,
+        "y": 31,
         "w": 24,
         "h": 1
       }
@@ -1088,6 +1327,18 @@
             ]
           },
           "noValue": "No finished tasks yet",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ],
           "decimals": 0
         },
         "overrides": [
@@ -1137,23 +1388,23 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 16,
+      "id": 19,
       "gridPos": {
         "x": 0,
-        "y": 22,
-        "w": 6,
+        "y": 32,
+        "w": 12,
         "h": 8
       }
     },
     {
       "type": "timeseries",
-      "title": "lakehouse_refresh duration",
+      "title": "Lakehouse refresh \u00b7 duration",
       "description": "Bronze \u2192 Silver \u2192 Gold + quality checks, successful runs only.",
       "datasource": {
         "type": "prometheus",
@@ -1179,9 +1430,11 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 12,
+            "fillOpacity": 10,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -1216,21 +1469,23 @@
       },
       "options": {
         "legend": {
-          "showLegend": false,
-          "displayMode": "list",
+          "showLegend": true,
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 17,
+      "id": 20,
       "gridPos": {
-        "x": 6,
-        "y": 22,
-        "w": 6,
+        "x": 12,
+        "y": 32,
+        "w": 12,
         "h": 8
       }
     },
@@ -1250,7 +1505,7 @@
           },
           "refId": "A",
           "expr": "sum(rate(axum_http_requests_total{job=\"lakekeeper\", status=~\"2..\"}[5m])) or vector(0)",
-          "legendFormat": "2xx",
+          "legendFormat": "2xx \u00b7 success",
           "instant": false,
           "range": true,
           "format": "time_series"
@@ -1262,7 +1517,7 @@
           },
           "refId": "B",
           "expr": "sum(rate(axum_http_requests_total{job=\"lakekeeper\", status=~\"4..\"}[5m]))",
-          "legendFormat": "4xx",
+          "legendFormat": "4xx \u00b7 client errors",
           "instant": false,
           "range": true,
           "format": "time_series"
@@ -1274,7 +1529,7 @@
           },
           "refId": "C",
           "expr": "sum(rate(axum_http_requests_total{job=\"lakekeeper\", status=~\"5..\"}[5m]))",
-          "legendFormat": "5xx",
+          "legendFormat": "5xx \u00b7 server errors",
           "instant": false,
           "range": true,
           "format": "time_series"
@@ -1288,7 +1543,9 @@
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -1307,7 +1564,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "2xx"
+              "options": "2xx \u00b7 success"
             },
             "properties": [
               {
@@ -1322,7 +1579,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "4xx"
+              "options": "4xx \u00b7 client errors"
             },
             "properties": [
               {
@@ -1337,7 +1594,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "5xx"
+              "options": "5xx \u00b7 server errors"
             },
             "properties": [
               {
@@ -1354,20 +1611,22 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 18,
+      "id": 21,
       "gridPos": {
-        "x": 12,
-        "y": 22,
-        "w": 6,
+        "x": 0,
+        "y": 40,
+        "w": 12,
         "h": 8
       }
     },
@@ -1413,7 +1672,9 @@
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -1464,34 +1725,136 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 19,
+      "id": 22,
       "gridPos": {
-        "x": 18,
-        "y": 22,
-        "w": 6,
+        "x": 12,
+        "y": 40,
+        "w": 12,
         "h": 8
       }
     },
     {
       "type": "row",
-      "title": "Alerts",
+      "title": "06 \u00b7 Alerts & scrape availability",
       "collapsed": false,
       "panels": [],
-      "id": 20,
+      "id": 23,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 48,
         "w": 24,
         "h": 1
+      }
+    },
+    {
+      "type": "bargauge",
+      "title": "Metrics targets \u00b7 current state",
+      "description": "Prometheus scrape availability only. UP means metrics are reachable; check the pipeline KPIs for application health.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "sort(label_replace(min by (job, instance) (up), \"target\", \"$1\", \"instance\", \"([^:]+):.*\"))",
+          "legendFormat": "{{target}}",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "#dc3c3d"
+              },
+              {
+                "value": 1,
+                "color": "#0aac23"
+              }
+            ]
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "DOWN",
+                  "index": 0
+                },
+                "1": {
+                  "text": "UP",
+                  "index": 1
+                }
+              }
+            }
+          ],
+          "max": 1
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "valueMode": "text",
+        "showUnfilled": true,
+        "namePlacement": "left",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "minVizHeight": 16,
+        "maxVizHeight": 26,
+        "text": {
+          "titleSize": 14,
+          "valueSize": 14
+        }
+      },
+      "id": 24,
+      "gridPos": {
+        "x": 0,
+        "y": 49,
+        "w": 12,
+        "h": 10
       }
     },
     {
@@ -1527,7 +1890,7 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "severity"
+              "options": "Severity"
             },
             "properties": [
               {
@@ -1573,20 +1936,34 @@
             "indexByName": {
               "alertname": 0,
               "severity": 1
+            },
+            "renameByName": {
+              "alertname": "Alert",
+              "severity": "Severity",
+              "job": "Service",
+              "instance": "Instance",
+              "connector": "Connector",
+              "name": "Container"
             }
           }
         }
       ],
       "options": {
         "showHeader": true,
-        "cellHeight": "sm"
+        "cellHeight": "md",
+        "sortBy": [
+          {
+            "displayName": "Severity",
+            "desc": false
+          }
+        ]
       },
-      "id": 21,
+      "id": 25,
       "gridPos": {
-        "x": 0,
-        "y": 31,
-        "w": 24,
-        "h": 7
+        "x": 12,
+        "y": 49,
+        "w": 12,
+        "h": 10
       }
     }
   ]

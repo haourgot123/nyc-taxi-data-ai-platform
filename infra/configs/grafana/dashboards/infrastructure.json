@@ -8,33 +8,57 @@
   "timezone": "browser",
   "refresh": "30s",
   "time": {
-    "from": "now-6h",
+    "from": "now-1h",
     "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "15s",
+      "30s",
+      "1m",
+      "5m"
+    ]
   },
   "schemaVersion": 41,
   "editable": false,
   "graphTooltip": 1,
   "links": [
     {
-      "type": "dashboards",
-      "tags": [
-        "nyc-taxi"
-      ],
-      "asDropdown": false,
-      "title": "NYC Taxi",
-      "includeVars": false
+      "type": "link",
+      "title": "Pipeline overview",
+      "url": "/d/nyc-taxi-overview",
+      "icon": "dashboard",
+      "keepTime": true,
+      "includeVars": false,
+      "targetBlank": false
     }
   ],
   "panels": [
     {
-      "type": "row",
-      "title": "Host and containers",
-      "collapsed": false,
-      "panels": [],
+      "type": "text",
+      "title": "",
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "### NYC Taxi \u00b7 Infrastructure\n\nDocker host / containers / JVMs / Kafka\n\n**Read first:** host capacity \u2192 container health \u2192 resource usage. CPU is measured in **cores**; memory is the container **working set**."
+      },
       "id": 1,
       "gridPos": {
         "x": 0,
         "y": 0,
+        "w": 24,
+        "h": 4
+      }
+    },
+    {
+      "type": "row",
+      "title": "01 \u00b7 Host capacity",
+      "collapsed": false,
+      "panels": [],
+      "id": 2,
+      "gridPos": {
+        "x": 0,
+        "y": 4,
         "w": 24,
         "h": 1
       }
@@ -83,7 +107,20 @@
                 "color": "#0aac23"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -95,23 +132,26 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 2,
+      "id": 3,
       "gridPos": {
         "x": 0,
-        "y": 1,
-        "w": 4,
+        "y": 5,
+        "w": 8,
         "h": 4
       }
     },
     {
       "type": "stat",
-      "title": "VM memory used",
+      "title": "Memory used",
       "description": "Memory used inside the Docker VM, all containers included.",
       "datasource": {
         "type": "prometheus",
@@ -124,7 +164,7 @@
             "uid": "prometheus"
           },
           "refId": "A",
-          "expr": "1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes",
+          "expr": "max(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
           "legendFormat": "",
           "instant": false,
           "range": true,
@@ -153,7 +193,20 @@
                 "color": "#dc3c3d"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -165,18 +218,120 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "area",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 3,
+      "id": 4,
       "gridPos": {
-        "x": 4,
-        "y": 1,
-        "w": 4,
+        "x": 8,
+        "y": 5,
+        "w": 8,
         "h": 4
+      }
+    },
+    {
+      "type": "stat",
+      "title": "CPU busy",
+      "description": "Docker host CPU usage, averaged across cores over 5 min.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))",
+          "legendFormat": "",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "#0aac23"
+              },
+              {
+                "value": 0.8,
+                "color": "#fbb315"
+              },
+              {
+                "value": 0.95,
+                "color": "#dc3c3d"
+              }
+            ]
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
+      },
+      "id": 5,
+      "gridPos": {
+        "x": 16,
+        "y": 5,
+        "w": 8,
+        "h": 4
+      }
+    },
+    {
+      "type": "row",
+      "title": "02 \u00b7 Container health",
+      "collapsed": false,
+      "panels": [],
+      "id": 6,
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 24,
+        "h": 1
       }
     },
     {
@@ -215,7 +370,20 @@
                 "color": "#338ced"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -227,17 +395,20 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 4,
+      "id": 7,
       "gridPos": {
-        "x": 8,
-        "y": 1,
-        "w": 4,
+        "x": 0,
+        "y": 10,
+        "w": 8,
         "h": 4
       }
     },
@@ -282,7 +453,18 @@
               }
             ]
           },
+          "noValue": "No data",
           "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
@@ -305,17 +487,20 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 5,
+      "id": 8,
       "gridPos": {
-        "x": 12,
-        "y": 1,
-        "w": 4,
+        "x": 8,
+        "y": 10,
+        "w": 8,
         "h": 4
       }
     },
@@ -364,7 +549,18 @@
               }
             ]
           },
+          "noValue": "No data",
           "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            },
             {
               "type": "value",
               "options": {
@@ -387,88 +583,34 @@
           "fields": "",
           "values": false
         },
-        "colorMode": "background",
+        "colorMode": "value",
         "graphMode": "none",
         "justifyMode": "center",
         "textMode": "value",
-        "wideLayout": true
+        "wideLayout": true,
+        "text": {
+          "valueSize": 32
+        }
       },
-      "id": 6,
+      "id": 9,
       "gridPos": {
         "x": 16,
-        "y": 1,
-        "w": 4,
+        "y": 10,
+        "w": 8,
         "h": 4
       }
     },
     {
-      "type": "stat",
-      "title": "Host CPU busy",
-      "description": "",
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "targets": [
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "refId": "A",
-          "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))",
-          "legendFormat": "",
-          "instant": false,
-          "range": true,
-          "format": "time_series"
-        }
-      ],
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percentunit",
-          "color": {
-            "mode": "thresholds"
-          },
-          "thresholds": {
-            "mode": "absolute",
-            "steps": [
-              {
-                "value": null,
-                "color": "#0aac23"
-              },
-              {
-                "value": 0.8,
-                "color": "#fbb315"
-              },
-              {
-                "value": 0.95,
-                "color": "#dc3c3d"
-              }
-            ]
-          }
-        },
-        "overrides": []
-      },
-      "options": {
-        "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ],
-          "fields": "",
-          "values": false
-        },
-        "colorMode": "background",
-        "graphMode": "area",
-        "justifyMode": "center",
-        "textMode": "value",
-        "wideLayout": true
-      },
-      "id": 7,
+      "type": "row",
+      "title": "03 \u00b7 Container resource usage",
+      "collapsed": false,
+      "panels": [],
+      "id": 10,
       "gridPos": {
-        "x": 20,
-        "y": 1,
-        "w": 4,
-        "h": 4
+        "x": 0,
+        "y": 14,
+        "w": 24,
+        "h": 1
       }
     },
     {
@@ -508,7 +650,20 @@
                 "color": "#338ced"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -526,16 +681,16 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 8,
+      "id": 11,
       "gridPos": {
         "x": 0,
-        "y": 5,
+        "y": 15,
         "w": 12,
         "h": 15
       }
@@ -564,7 +719,7 @@
       ],
       "fieldConfig": {
         "defaults": {
-          "unit": "none",
+          "unit": "suffix: cores",
           "min": 0,
           "color": {
             "mode": "thresholds"
@@ -578,6 +733,19 @@
               }
             ]
           },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ],
           "decimals": 2
         },
         "overrides": []
@@ -596,23 +764,164 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 9,
+      "id": 12,
       "gridPos": {
         "x": 12,
-        "y": 5,
+        "y": 15,
         "w": 12,
         "h": 15
       }
     },
     {
+      "type": "row",
+      "title": "04 \u00b7 Resource trends",
+      "collapsed": false,
+      "panels": [],
+      "id": 13,
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 1
+      }
+    },
+    {
       "type": "timeseries",
-      "title": "Memory by component (stacked)",
+      "title": "Host utilization",
+      "description": "Host CPU and memory on the same 0\u2013100% scale. Dashed guide at 90% utilization.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "A",
+          "expr": "1 - avg(rate(node_cpu_seconds_total{mode=\"idle\"}[5m]))",
+          "legendFormat": "CPU busy",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "refId": "B",
+          "expr": "max(1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes)",
+          "legendFormat": "Memory used",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "custom": {
+            "drawStyle": "line",
+            "lineWidth": 2,
+            "fillOpacity": 0,
+            "showPoints": "never",
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
+            "axisSoftMin": 0,
+            "stacking": {
+              "mode": "none",
+              "group": "A"
+            },
+            "thresholdsStyle": {
+              "mode": "dashed"
+            },
+            "axisSoftMax": 1
+          },
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#338ced"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "transparent"
+              },
+              {
+                "value": 0.9,
+                "color": "#fbb315"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "CPU busy"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#338ced"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Memory used"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#e76624"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "table",
+          "placement": "bottom",
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "id": 14,
+      "gridPos": {
+        "x": 0,
+        "y": 31,
+        "w": 12,
+        "h": 9
+      }
+    },
+    {
+      "type": "timeseries",
+      "title": "Memory by component",
       "description": "The top edge is the platform total; Spark jobs appear while Airflow runs them.",
       "datasource": {
         "type": "prometheus",
@@ -710,9 +1019,11 @@
           "custom": {
             "drawStyle": "line",
             "lineWidth": 2,
-            "fillOpacity": 70,
+            "fillOpacity": 35,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "normal",
@@ -838,39 +1149,41 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 10,
+      "id": 15,
       "gridPos": {
-        "x": 0,
-        "y": 20,
-        "w": 24,
+        "x": 12,
+        "y": 31,
+        "w": 12,
         "h": 9
       }
     },
     {
       "type": "row",
-      "title": "JVMs and Kafka",
+      "title": "05 \u00b7 JVM, storage & restarts",
       "collapsed": false,
       "panels": [],
-      "id": 11,
+      "id": 16,
       "gridPos": {
         "x": 0,
-        "y": 29,
+        "y": 40,
         "w": 24,
         "h": 1
       }
     },
     {
       "type": "bargauge",
-      "title": "JVM heap used (% of max)",
+      "title": "JVM heap \u00b7 % of maximum",
       "description": "Heap near the -Xmx cap only means more GC work; sustained >90% risks OutOfMemoryError.",
       "datasource": {
         "type": "prometheus",
@@ -914,6 +1227,19 @@
               }
             ]
           },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ],
           "max": 100
         },
         "overrides": []
@@ -932,16 +1258,16 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 12,
+      "id": 17,
       "gridPos": {
         "x": 0,
-        "y": 30,
+        "y": 41,
         "w": 8,
         "h": 7
       }
@@ -983,7 +1309,20 @@
                 "color": "#338ced"
               }
             ]
-          }
+          },
+          "noValue": "No data",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ]
         },
         "overrides": []
       },
@@ -1001,16 +1340,16 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 13,
+      "id": 18,
       "gridPos": {
         "x": 8,
-        "y": 30,
+        "y": 41,
         "w": 8,
         "h": 7
       }
@@ -1054,6 +1393,18 @@
             ]
           },
           "noValue": "No restarts",
+          "mappings": [
+            {
+              "type": "special",
+              "options": {
+                "match": "null",
+                "result": {
+                  "text": "No data",
+                  "color": "#a6adb8"
+                }
+              }
+            }
+          ],
           "decimals": 0
         },
         "overrides": []
@@ -1072,18 +1423,31 @@
           "values": false
         },
         "minVizHeight": 16,
-        "maxVizHeight": 22,
+        "maxVizHeight": 26,
         "text": {
-          "titleSize": 13,
-          "valueSize": 13
+          "titleSize": 14,
+          "valueSize": 14
         }
       },
-      "id": 14,
+      "id": 19,
       "gridPos": {
         "x": 16,
-        "y": 30,
+        "y": 41,
         "w": 8,
         "h": 7
+      }
+    },
+    {
+      "type": "row",
+      "title": "06 \u00b7 Kafka & JVM trends",
+      "collapsed": false,
+      "panels": [],
+      "id": 20,
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 1
       }
     },
     {
@@ -1128,7 +1492,9 @@
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -1179,19 +1545,22 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 15,
+      "id": 21,
       "gridPos": {
         "x": 0,
-        "y": 37,
+        "y": 49,
         "w": 12,
         "h": 8
       }
@@ -1250,7 +1619,9 @@
             "lineWidth": 2,
             "fillOpacity": 0,
             "showPoints": "never",
-            "spanNulls": true,
+            "spanNulls": false,
+            "axisBorderShow": false,
+            "axisColorMode": "text",
             "axisSoftMin": 0,
             "stacking": {
               "mode": "none",
@@ -1316,19 +1687,22 @@
       "options": {
         "legend": {
           "showLegend": true,
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "calcs": []
+          "calcs": [
+            "lastNotNull",
+            "mean"
+          ]
         },
         "tooltip": {
           "mode": "multi",
           "sort": "desc"
         }
       },
-      "id": 16,
+      "id": 22,
       "gridPos": {
         "x": 12,
-        "y": 37,
+        "y": 49,
         "w": 12,
         "h": 8
       }
