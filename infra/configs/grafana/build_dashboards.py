@@ -752,7 +752,7 @@ def infrastructure() -> dict:
     ]
     groups.append(
         (
-            'sum(container_memory_working_set_bytes{image=~"nyc-taxi/spark-jobs.*"}) or vector(0)',
+            'sum(container_memory_working_set_bytes{image=~".*/spark-jobs:.*"}) or vector(0)',
             "Spark jobs",
             SERIES[len(COMPONENTS)],
         )

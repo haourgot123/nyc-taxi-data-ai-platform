@@ -4,7 +4,7 @@ x-superset: &superset-common
     context: ../images/superset
     args:
       SUPERSET_VERSION: ${SUPERSET_VERSION}
-  image: nyc-taxi/superset:${SUPERSET_VERSION}
+  image: ${IMAGE_PREFIX:-nyc-taxi}/superset:${SUPERSET_VERSION}-${IMAGE_TAG:-local}
   environment:
     SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
     SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}

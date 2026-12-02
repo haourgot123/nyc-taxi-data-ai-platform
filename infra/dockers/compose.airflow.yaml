@@ -6,7 +6,7 @@ x-airflow: &airflow-common
     context: ../images/airflow
     args:
       AIRFLOW_VERSION: ${AIRFLOW_VERSION}
-  image: nyc-taxi/airflow:${AIRFLOW_VERSION}
+  image: ${IMAGE_PREFIX:-nyc-taxi}/airflow:${AIRFLOW_VERSION}-${IMAGE_TAG:-local}
   # uid 50000 (airflow), gid 0: lets the scheduler use the Docker socket
   user: "50000:0"
   environment: &airflow-env
@@ -33,8 +33,9 @@ x-airflow: &airflow-common
     # Read-only Trino connection used by the data quality checks.
     # TrinoHook reads the catalog from the `catalog` extra (URI query), not the path
     AIRFLOW_CONN_TRINO_LAKEHOUSE: trino://airflow@trino:8080/?catalog=lakehouse
-    # Passed to the Spark job containers started by DockerOperator
-    SPARK_JOBS_IMAGE: nyc-taxi/spark-jobs:${SPARK_VERSION}
+    # Passed to the Spark job containers started by DockerOperator.
+    # Must match the image in compose.spark.yaml
+    SPARK_JOBS_IMAGE: ${IMAGE_PREFIX:-nyc-taxi}/spark-jobs:${SPARK_VERSION}-${IMAGE_TAG:-local}
     SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
     ICEBERG_REST_URI: http://lakekeeper:8181/catalog
     LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}

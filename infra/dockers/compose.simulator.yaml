@@ -3,6 +3,7 @@ services:
   # Simulated taxi app: replays NYC Yellow Taxi trips into the CDC source DB
   simulator:
     build: ../../simulator
+    image: ${IMAGE_PREFIX:-nyc-taxi}/simulator:${IMAGE_TAG:-local}
     container_name: simulator
     # Restart after a crash, but not after a replay that finished normally
     restart: on-failure

@@ -9,7 +9,7 @@ services:
       context: ../images/kafka
       args:
         KAFKA_VERSION: ${KAFKA_VERSION}
-    image: nyc-taxi/kafka:${KAFKA_VERSION}
+    image: ${IMAGE_PREFIX:-nyc-taxi}/kafka:${KAFKA_VERSION}-${IMAGE_TAG:-local}
     container_name: broker
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped

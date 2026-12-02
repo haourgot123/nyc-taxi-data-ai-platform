@@ -17,7 +17,7 @@ DEFAULT_ARGS = {
 
 
 def spark_task(task_id: str, command: str) -> DockerOperator:
-    """Run one lakehouse job in a throwaway nyc-taxi/spark-jobs container.
+    """Run one lakehouse job in a throwaway spark-jobs container ($SPARK_JOBS_IMAGE).
 
     Same image and entrypoint as `make spark-*`; `command` is the run-job.sh arguments
     (Jinja-templated, e.g. to append --full-refresh from DAG params).

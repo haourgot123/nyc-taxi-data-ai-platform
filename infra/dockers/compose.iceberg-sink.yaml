@@ -9,7 +9,7 @@ services:
       args:
         CONFLUENT_VERSION: ${CONFLUENT_VERSION}
         ICEBERG_VERSION: ${ICEBERG_VERSION}
-    image: nyc-taxi/iceberg-sink:${ICEBERG_VERSION}
+    image: ${IMAGE_PREFIX:-nyc-taxi}/iceberg-sink:${ICEBERG_VERSION}-${IMAGE_TAG:-local}
     container_name: iceberg-sink
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped

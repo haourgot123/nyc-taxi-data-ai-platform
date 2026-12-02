@@ -9,7 +9,7 @@ services:
       args:
         SPARK_VERSION: ${SPARK_VERSION}
         ICEBERG_VERSION: ${ICEBERG_VERSION}
-    image: nyc-taxi/spark-jobs:${SPARK_VERSION}
+    image: ${IMAGE_PREFIX:-nyc-taxi}/spark-jobs:${SPARK_VERSION}-${IMAGE_TAG:-local}
     profiles: ["spark"]
     depends_on:
       lakekeeper:

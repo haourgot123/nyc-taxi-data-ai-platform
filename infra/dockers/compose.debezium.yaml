@@ -10,7 +10,7 @@ services:
       args:
         CONFLUENT_VERSION: ${CONFLUENT_VERSION}
         DEBEZIUM_VERSION: ${DEBEZIUM_VERSION}
-    image: nyc-taxi/debezium:${DEBEZIUM_VERSION}
+    image: ${IMAGE_PREFIX:-nyc-taxi}/debezium:${DEBEZIUM_VERSION}-${IMAGE_TAG:-local}
     container_name: debezium
     # Come back automatically after a crash / OOM kill
     restart: unless-stopped
