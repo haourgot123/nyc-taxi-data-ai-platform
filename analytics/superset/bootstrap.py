@@ -8,6 +8,9 @@ chart name, dashboard slug) and updated in place, so re-running never duplicates
 
 Ratios (average fare, tip %, speed...) are defined once as dataset metrics computed from
 the additive Gold measures, e.g. SUM(fare_sum) / SUM(trip_count), never averaged twice.
+
+The demand forecast dashboard reads ml.demand_forecast, written by the demand-forecast
+`predict` job (demand_forecast_predict DAG) after each Gold refresh.
 """
 
 import json
@@ -15,11 +18,14 @@ import os
 import sys
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 BASE_URL = os.environ.get("SUPERSET_URL", "http://localhost:8088")
 DATABASE_NAME = "NYC Taxi Lakehouse"
 # Read-only Trino catalog (see infra/configs/trino); user name is informational only
 SQLALCHEMY_URI = "trino://superset@trino:8080/lakehouse"
+# Default schema of a dataset; a spec may set its own ("schema")
 SCHEMA = "gold"
 
 MONEY = "$,.0f"
@@ -145,6 +151,102 @@ LIMIT 300
 """,
         "metrics": {"trips": ("SUM(trips)", INT, "Trips")},
     },
+    # ---- Demand forecast (ml.demand_forecast) ----
+    # The newest forecast run: every zone x the next 6 hours
+    "forecast_latest": {
+        "schema": "ml",
+        "table": "vw_demand_forecast_latest",
+        # hour_label sorts by horizon and shows the clock ("+1h (23:00)");
+        # zone_rank = 1 for the zone with the most pickups over the 6 hours
+        "sql": """
+WITH latest AS (
+  SELECT * FROM ml.demand_forecast
+  WHERE origin = (SELECT max(origin) FROM ml.demand_forecast)
+),
+totals AS (SELECT zone, sum(forecast) AS total FROM latest GROUP BY zone)
+SELECT f.zone, z.zone AS zone_name, z.borough, z.boundary,
+       f.origin, f.horizon, f.target_hour,
+       concat('+', CAST(f.horizon AS varchar), 'h (', format_datetime(f.target_hour, 'HH:mm'), ')')
+         AS hour_label,
+       f.forecast, f.model_version,
+       row_number() OVER (PARTITION BY f.horizon ORDER BY t.total DESC, f.zone) AS zone_rank
+FROM latest f
+JOIN totals t ON t.zone = f.zone
+JOIN gold.dim_zone z ON z.location_id = f.zone
+""",
+        "metrics": {
+            "forecast_pickups": ("SUM(forecast)", INT, "Forecast pickups"),
+            "zones": ("COUNT(DISTINCT zone)", INT, "Zones"),
+            "forecast_6h": ("SUM(forecast)", INT, "Next 6 hours"),
+            **{
+                f"forecast_h{h}": (
+                    f"SUM(CASE WHEN horizon = {h} THEN forecast END)",
+                    INT,
+                    "Next hour" if h == 1 else f"+{h}h",
+                )
+                for h in range(1, 7)
+            },
+        },
+    },
+    # Forecasts whose hour has happened, next to what happened, for the last 30 days.
+    # A zone with no row in Gold had 0 pickups, unless the whole hour is missing (an
+    # ingestion gap: not scored). Baseline = same zone and hour one week earlier
+    "forecast_accuracy": {
+        "schema": "ml",
+        "table": "vw_demand_forecast_accuracy",
+        "time_column": "target_hour",
+        "sql": """
+WITH actual AS (
+  SELECT location_id AS zone,
+         date_add('hour', trip_hour, CAST(trip_date AS timestamp)) AS hour, pickups
+  FROM gold.mart_demand_zone_hourly
+  WHERE location_id BETWEEN 1 AND 263
+),
+hours AS (SELECT DISTINCT hour FROM actual),
+recent AS (
+  SELECT * FROM ml.demand_forecast
+  WHERE target_hour >= (SELECT max(target_hour) FROM ml.demand_forecast) - INTERVAL '30' DAY
+    AND target_hour < (SELECT max(hour) FROM hours)
+)
+SELECT f.zone, z.zone AS zone_name, z.borough, f.origin, f.horizon, f.target_hour,
+       f.model_version, f.forecast,
+       coalesce(a.pickups, 0) AS actual,
+       CASE WHEN lw.hour IS NOT NULL THEN coalesce(b.pickups, 0) END AS baseline_last_week
+FROM recent f
+JOIN hours h ON h.hour = f.target_hour
+JOIN gold.dim_zone z ON z.location_id = f.zone
+LEFT JOIN actual a ON a.zone = f.zone AND a.hour = f.target_hour
+LEFT JOIN hours lw ON lw.hour = f.target_hour - INTERVAL '7' DAY
+LEFT JOIN actual b ON b.zone = f.zone AND b.hour = f.target_hour - INTERVAL '7' DAY
+""",
+        "metrics": {
+            "wape": (
+                "SUM(ABS(forecast - actual)) / NULLIF(SUM(actual), 0)",
+                PCT,
+                "Model WAPE",
+            ),
+            "baseline_wape": (
+                "CAST(SUM(ABS(baseline_last_week - actual)) AS DOUBLE)"
+                " / NULLIF(SUM(CASE WHEN baseline_last_week IS NOT NULL THEN actual END), 0)",
+                PCT,
+                "Baseline WAPE",
+            ),
+            "bias": ("SUM(forecast) / NULLIF(SUM(actual), 0) - 1", "+.1%", "Bias"),
+            "actual": ("SUM(actual)", INT, "Actual pickups"),
+            "forecast": ("SUM(forecast)", INT, "Forecast pickups"),
+        },
+    },
+    # One row per (zone, origin, horizon): run history and freshness
+    "forecast_runs": {
+        "schema": "ml",
+        "table": "demand_forecast",
+        "time_column": "origin",
+        "metrics": {
+            "origins": ("COUNT(DISTINCT origin)", INT, "Forecast runs (origins)"),
+            "first_origin": ("MIN(origin)", None, "First origin"),
+            "last_origin": ("MAX(origin)", None, "Last origin"),
+        },
+    },
 }
 
 NO_FILTER = {"time_range": "No filter", "adhoc_filters": []}
@@ -168,9 +270,9 @@ def big_number(metric, subheader=""):
     }
 
 
-def daily_line(metrics, kind="echarts_timeseries_line", **extra):
+def daily_line(metrics, kind="echarts_timeseries_line", x_axis="trip_date", **extra):
     return kind, {
-        "x_axis": "trip_date",
+        "x_axis": x_axis,
         "time_grain_sqla": "P1D",
         "x_axis_time_format": "%b %d",
         "metrics": metrics,
@@ -257,6 +359,15 @@ def zone_polygon_map(metric, color_scheme, break_points, hours=None):
         "autozoom": False,
         "row_limit": 10000,
         "adhoc_filters": [hour_window(*hours)] if hours else [],
+    }
+
+
+def sql_filter(expression, name):
+    return {
+        "clause": "WHERE",
+        "expressionType": "SQL",
+        "sqlExpression": expression,
+        "filterOptionName": f"filter_{name}",
     }
 
 
@@ -449,7 +560,149 @@ CHARTS = {
         "tips",
         category_bar("pu_borough", "tip_pct", 10, filters=[CARD_ONLY], fmt=PCT),
     ),
+    # Demand forecast · where cars will be needed (newest run)
+    "Forecast · Next hour": ("forecast_latest", big_number("forecast_h1", "pickups, whole city")),
+    "Forecast · Next 6 hours": (
+        "forecast_latest",
+        big_number("forecast_6h", "pickups, whole city"),
+    ),
+    "Latest forecast run": (
+        "forecast_latest",
+        (
+            "table",
+            {
+                "query_mode": "aggregate",
+                "groupby": ["origin", "model_version"],
+                "metrics": ["zones", "forecast_6h"],
+                "row_limit": 1,
+                "table_timestamp_format": "%Y-%m-%d %H:%M",
+            },
+        ),
+    ),
+    # Magnitude by zone: one sequential hue, the same as the heatmap next to it
+    "Map · Forecast pickups, next 6 hours": (
+        "forecast_latest",
+        zone_polygon_map("forecast_6h", "schemeYlOrRd", [0, 5, 20, 50, 150, 400, 900, 1800]),
+    ),
+    # When each busy zone peaks: colour is scaled per zone (row), so JFK does not wash out
+    # every other zone; the cells keep the forecast pickups. Busiest zone on top
+    "Top 20 zones: when each one peaks": (
+        "forecast_latest",
+        (
+            "heatmap_v2",
+            {
+                "x_axis": "hour_label",
+                "groupby": "zone_name",
+                "metric": "forecast_pickups",
+                "adhoc_filters": [sql_filter("zone_rank <= 20", "top_20")],
+                "linear_color_scheme": "schemeYlOrRd",
+                "normalize_across": "y",
+                # Colour by rank within the row (the zone's own hours)
+                "normalized": True,
+                "sort_x_axis": "alpha_asc",
+                # The y axis grows upwards: ascending puts the busiest zone at the top
+                "sort_y_axis": "value_asc",
+                "show_legend": False,
+                "show_values": True,
+                "y_axis_format": ",.0f",
+                "row_limit": 1000,
+            },
+        ),
+    ),
+    # Demand forecast · can it be trusted? (hours that have happened, last 30 days)
+    "Forecast · Model WAPE": (
+        "forecast_accuracy",
+        big_number("wape", "error of the model (lower is better)"),
+    ),
+    "Forecast · Baseline WAPE": (
+        "forecast_accuracy",
+        big_number("baseline_wape", "error of 'same hour last week'"),
+    ),
+    "Forecast · Bias": (
+        "forecast_accuracy",
+        big_number("bias", "forecast above (+) or below (-) actual"),
+    ),
+    "Actual vs forecast pickups, whole city (next-hour forecast)": (
+        "forecast_accuracy",
+        (
+            "echarts_timeseries_line",
+            {
+                "x_axis": "target_hour",
+                "time_grain_sqla": "PT1H",
+                "x_axis_time_format": "%b %d %H:%M",
+                "metrics": ["actual", "forecast"],
+                "groupby": [],
+                "adhoc_filters": [sql_filter("horizon = 1", "next_hour")],
+                "row_limit": 10000,
+                "show_legend": True,
+                "y_axis_format": "SMART_NUMBER",
+            },
+        ),
+    ),
+    "WAPE per day: model vs same hour last week": (
+        "forecast_accuracy",
+        daily_line(["wape", "baseline_wape"], x_axis="target_hour", y_axis_format=PCT),
+    ),
+    # One series: the baseline does not depend on the horizon
+    "Model WAPE by hours ahead": (
+        "forecast_accuracy",
+        (
+            "echarts_timeseries_bar",
+            {
+                "x_axis": "horizon",
+                "metrics": ["wape"],
+                "groupby": [],
+                "row_limit": 10,
+                "show_legend": False,
+                "y_axis_format": PCT,
+                "x_axis_title": "hours ahead",
+                "x_axis_title_margin": 30,
+            },
+        ),
+    ),
+    # A table, busiest first: a borough with few trips (Staten Island, EWR) has a large
+    # relative error that matters little for dispatch
+    "Accuracy by borough": (
+        "forecast_accuracy",
+        ranked_table(
+            "actual", ["borough"], ascending=False, limit=10, extra_metrics=("wape", "bias")
+        ),
+    ),
+    # When each registry version was the one making forecasts
+    "Model versions in use": (
+        "forecast_runs",
+        (
+            "table",
+            {
+                "query_mode": "aggregate",
+                "groupby": ["model_version"],
+                "metrics": ["first_origin", "last_origin", "origins"],
+                "timeseries_limit_metric": "last_origin",
+                "order_desc": True,
+                "row_limit": 100,
+                "table_timestamp_format": "%Y-%m-%d %H:%M",
+            },
+        ),
+    ),
 }
+# The map has no shape for a zone without a boundary
+CHARTS["Map · Forecast pickups, next 6 hours"][1][1]["adhoc_filters"] = [
+    sql_filter("boundary IS NOT NULL", "has_boundary")
+]
+
+FORECAST_NOTE = (
+    "**Demand forecast** · Expected valid pickups per zone for the next 1-6 hours, made "
+    "by the `@champion` model after each Gold refresh (table `ml.demand_forecast`). "
+    "WAPE = total absolute error / total pickups. Times are New York local time."
+)
+
+NOTE = (
+    "**Demand forecast** · Expected valid pickups per zone for the next 1-6 hours, made "
+    "with the `@champion` model after each Gold refresh (`ml.demand_forecast`). "
+    "*Top*: the newest forecast run. *Below*: forecasts whose hour has passed, against what "
+    "happened (last 30 days). WAPE = total absolute error / total pickups; the model must "
+    "stay well below the same-hour-last-week baseline. Times are New York local time."
+)
 
 NOTE = (
     "**Notes** · Times are New York local time (pickup time). "
@@ -458,7 +711,8 @@ NOTE = (
     "(`make spark-silver && make spark-gold`)."
 )
 
-# Dashboard rows: list of (chart name, width) with widths summing to 12
+# Dashboard rows: list of (chart name, width[, height]) with widths summing to 12, or a
+# string for a section header
 DASHBOARDS = {
     "nyc-taxi-overview": {
         "title": "NYC Taxi · Overview",
@@ -492,6 +746,36 @@ DASHBOARDS = {
             [("Map · Top 300 routes", 12)],
         ],
     },
+    "nyc-taxi-forecast": {
+        "title": "NYC Taxi · Demand Forecast",
+        "note": FORECAST_NOTE,
+        # One colour per meaning across charts: blue = the model's output, orange = what
+        # happened, aqua = the naive baseline (checked for colour-blind separation).
+        # Keyed by metric name: series are coloured by name, labelled by verbose name
+        "label_colors": {
+            "forecast": "#257de0",
+            "wape": "#257de0",
+            "actual": "#f47230",
+            "baseline_wape": "#00b894",
+        },
+        "rows": [
+            "Where cars will be needed · newest forecast",
+            [
+                ("Forecast · Next hour", 3),
+                ("Forecast · Next 6 hours", 3),
+                ("Latest forecast run", 6, 25),
+            ],
+            [
+                ("Map · Forecast pickups, next 6 hours", 5, 95),
+                ("Top 20 zones: when each one peaks", 7, 95),
+            ],
+            "Can the forecast be trusted? · forecasts against what happened, last 30 days",
+            [("Forecast · Model WAPE", 4), ("Forecast · Baseline WAPE", 4), ("Forecast · Bias", 4)],
+            [("Actual vs forecast pickups, whole city (next-hour forecast)", 12)],
+            [("WAPE per day: model vs same hour last week", 8), ("Model WAPE by hours ahead", 4)],
+            [("Accuracy by borough", 6, 40), ("Model versions in use", 6, 40)],
+        ],
+    },
     "nyc-taxi-revenue": {
         "title": "NYC Taxi · Revenue & Pricing",
         "rows": [
@@ -508,12 +792,28 @@ ROW_HEIGHT = {"big_number_total": 25, "table": 60, "deck_polygon": 90, "deck_arc
 DEFAULT_HEIGHT = 50
 
 
+def row_charts(row):
+    """(name, width, height or None) for each chart of a layout row."""
+    return [(item[0], item[1], item[2] if len(item) > 2 else None) for item in row]
+
+
 class Superset:
     """Minimal REST client: JWT login + CSRF token on a cookie session."""
 
     def __init__(self, base_url, username, password):
         self.base = base_url.rstrip("/")
         self.s = requests.Session()
+        # Superset rate-limits the API (50 requests/s): wait and retry instead of failing
+        # halfway through. Only 429 is retried, so a real error still surfaces at once
+        retry = Retry(
+            total=8,
+            status_forcelist=[429],
+            allowed_methods=None,
+            backoff_factor=0.5,
+            raise_on_status=False,
+        )
+        self.s.mount("http://", HTTPAdapter(max_retries=retry))
+        self.s.mount("https://", HTTPAdapter(max_retries=retry))
         r = self.s.post(
             f"{self.base}/api/v1/security/login",
             json={"username": username, "password": password, "provider": "db", "refresh": True},
@@ -580,10 +880,11 @@ def ensure_datasets(api, db_id):
     }
     ids = {}
     for key, spec in DATASETS.items():
-        ds_id = existing.get((SCHEMA, spec["table"]))
+        schema = spec.get("schema", SCHEMA)
+        ds_id = existing.get((schema, spec["table"]))
         sql = spec.get("sql", "").strip() or None
         if ds_id is None:
-            payload = {"database": db_id, "schema": SCHEMA, "table_name": spec["table"]}
+            payload = {"database": db_id, "schema": schema, "table_name": spec["table"]}
             if sql:
                 payload["sql"] = sql
             ds_id = api.create("dataset", payload)
@@ -615,11 +916,12 @@ def ensure_datasets(api, db_id):
             metrics.append(metric)
         columns = {c["column_name"] for c in current["columns"]}
         payload = {"metrics": metrics}
-        if "trip_date" in columns:
-            payload["main_dttm_col"] = "trip_date"
+        time_column = spec.get("time_column", "trip_date")
+        if time_column in columns:
+            payload["main_dttm_col"] = time_column
         api.update("dataset", ds_id, payload)
         ids[key] = ds_id
-        print(f"dataset {SCHEMA}.{spec['table']}: ok (id={ds_id}, {len(spec['metrics'])} metrics)")
+        print(f"dataset {schema}.{spec['table']}: ok (id={ds_id}, {len(spec['metrics'])} metrics)")
     return ids
 
 
@@ -642,7 +944,7 @@ def ensure_charts(api, dataset_ids):
     return ids
 
 
-def build_layout(title, rows, chart_ids):
+def build_layout(title, rows, chart_ids, note=NOTE):
     """Superset v2 dashboard layout: ROOT > GRID > ROW > CHART/MARKDOWN."""
     layout = {
         "DASHBOARD_VERSION_KEY": "v2",
@@ -672,13 +974,28 @@ def build_layout(title, rows, chart_ids):
                 "type": "MARKDOWN",
                 "id": "MARKDOWN-note",
                 "children": [],
-                "meta": {"code": NOTE, "width": 12, "height": 8},
+                "meta": {"code": note, "width": 12, "height": 8},
             }
         ],
     )
     for i, row in enumerate(rows, start=1):
+        if isinstance(row, str):
+            header_id = f"HEADER-{i}"
+            layout["GRID_ID"]["children"].append(header_id)
+            layout[header_id] = {
+                "type": "HEADER",
+                "id": header_id,
+                "children": [],
+                "parents": ["ROOT_ID", "GRID_ID"],
+                "meta": {
+                    "text": row,
+                    "headerSize": "MEDIUM_HEADER",
+                    "background": "BACKGROUND_TRANSPARENT",
+                },
+            }
+            continue
         children = []
-        for name, width in row:
+        for name, width, height in row_charts(row):
             viz_type = CHARTS[name][1][0]
             children.append(
                 {
@@ -689,7 +1006,7 @@ def build_layout(title, rows, chart_ids):
                         "chartId": chart_ids[name],
                         "sliceName": name,
                         "width": width,
-                        "height": ROW_HEIGHT.get(viz_type, DEFAULT_HEIGHT),
+                        "height": height or ROW_HEIGHT.get(viz_type, DEFAULT_HEIGHT),
                     },
                 }
             )
@@ -700,21 +1017,40 @@ def build_layout(title, rows, chart_ids):
 def ensure_dashboards(api, chart_ids):
     existing = {d["slug"]: d["id"] for d in api.list("dashboard") if d.get("slug")}
     for slug, spec in DASHBOARDS.items():
-        layout = build_layout(spec["title"], spec["rows"], chart_ids)
+        layout = build_layout(spec["title"], spec["rows"], chart_ids, spec.get("note", NOTE))
         payload = {
             "dashboard_title": spec["title"],
             "slug": slug,
             "published": True,
             "position_json": json.dumps(layout),
             "json_metadata": json.dumps(
-                {"color_scheme": "supersetColors", "cross_filters_enabled": True}
+                {
+                    "color_scheme": "supersetColors",
+                    "cross_filters_enabled": True,
+                    "label_colors": spec.get("label_colors", {}),
+                    # What Superset 5 actually paints from; the browser only rebuilds it
+                    # from label_colors when an editor opens the dashboard
+                    "map_label_colors": spec.get("label_colors", {}),
+                }
             ),
         }
         dash_id, action = api.upsert("dashboard", existing.get(slug), payload)
         # Charts must be linked to the dashboard explicitly (position alone is not enough)
-        for row in spec["rows"]:
-            for name, _ in row:
-                api.update("chart", chart_ids[name], {"dashboards": [dash_id]})
+        wanted = {
+            chart_ids[name]
+            for row in spec["rows"]
+            if not isinstance(row, str)
+            for name, _, _ in row_charts(row)
+        }
+        for chart_id in wanted:
+            api.update("chart", chart_id, {"dashboards": [dash_id]})
+        # A chart dropped from the spec stays linked and Superset shows it below the
+        # layout: unlink it (the chart itself is kept)
+        linked = api._check(api.s.get(f"{api.base}/api/v1/dashboard/{dash_id}/charts"))
+        for chart in linked["result"]:
+            if chart["id"] not in wanted:
+                api.update("chart", chart["id"], {"dashboards": []})
+                print(f"  unlinked chart {chart['slice_name']!r} from {slug}")
         url = f"{BASE_URL}/superset/dashboard/{slug}/"
         print(f"dashboard {spec['title']!r}: {action} (id={dash_id}) -> {url}")
 
