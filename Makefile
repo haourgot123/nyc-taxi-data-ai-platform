@@ -1,133 +1,164 @@
-CDC_CONNECTOR := ./scripts/cdc-connector.sh
-ICEBERG_SINK := ./scripts/iceberg-sink.sh
+# Every command for running the stack. `make` (or `make help`) lists them.
+# Target names are referenced from docs/, alert annotations and DAG comments: keep them.
+
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
 COMPOSE := docker compose -f infra/dockers/compose.yaml
 SPARK_RUN := $(COMPOSE) run --rm spark-jobs
 DEMAND_RUN := $(COMPOSE) run --rm demand-forecast
+CDC_CONNECTOR := ./scripts/cdc-connector.sh
+ICEBERG_SINK := ./scripts/iceberg-sink.sh
 
-.PHONY: deploy status simulator \
-        lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
-        iceberg-sink iceberg-sink-status iceberg-sink-delete \
-        spark-build spark-test spark-silver spark-gold spark-all \
-        demand-build demand-test demand-retrain demand-predict \
-        trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger \
-        grafana-dashboards prometheus-test prometheus-reload
+# Value of a variable in .env, e.g. $(call env,PROMETHEUS_PORT)
+env = $(shell grep -m1 '^$(1)=' .env 2>/dev/null | cut -d= -f2-)
 
-# ----- Deploy: the same command for the first install and every update -----
-# Build the images (IMAGE_TAG=local) or pull the CI-built ones (IMAGE_TAG=<git sha>),
-# start the stack, register catalog / connectors / dashboards, then check health.
-# See scripts/deploy.sh
-deploy:
+PROMTOOL = docker run --rm --entrypoint promtool \
+	-v "$(CURDIR)/infra/configs/prometheus:/etc/prometheus:ro" \
+	prom/prometheus:$(call env,PROMETHEUS_VERSION)
+
+# ===== Help =====
+.PHONY: help
+help: ## List the commands
+	@awk 'BEGIN {FS = ":.*## "} \
+		/^# =====/ {gsub(/^# =+ | =+$$/, ""); printf "\n\033[1m%s\033[0m\n", $$0} \
+		/^[a-zA-Z0-9_%-]+:.*## / {sub(/%/, "<group>", $$1); printf "  \033[36m%-24s\033[0m %s\n", $$1, $$2}' \
+		$(MAKEFILE_LIST)
+	@echo
+	@echo "Groups: $(GROUPS)"
+
+# ===== Deploy =====
+.PHONY: deploy status simulator
+deploy: ## Install or update everything: images, containers, catalog, connectors, dashboards
 	@bash ./scripts/deploy.sh deploy
 
-# Containers + connectors at a glance; fails if something is unhealthy
-status:
+status: ## Containers + connector states; fails if anything is unhealthy
 	@bash ./scripts/deploy.sh status
 
-# Start the trip simulator: replays NYC taxi trips into the CDC source DB
-simulator:
+simulator: ## Start the trip simulator (replays NYC taxi trips into the CDC source DB)
 	$(COMPOSE) --profile simulator up -d --no-build simulator
 
-# ----- Catalog and connectors: `make deploy` applies them; run one alone to re-apply it -----
-# Create the Lakekeeper warehouse + bronze/silver/gold namespaces (idempotent).
-# Must run before the Iceberg sink is registered
-lakekeeper-bootstrap:
+# ===== Service groups (make up-kafka, make logs-airflow, ...) =====
+# The services each group owns. `up-<group>` also starts what they depend on in
+# other groups (up-connect starts Postgres and Kafka first); `stop-<group>` stops
+# only the group itself. Containers and volumes are kept: data is never deleted.
+GROUP_source     := postgresql
+GROUP_kafka      := broker schema-registry kafka-ui
+GROUP_connect    := debezium iceberg-sink
+GROUP_lakehouse  := lakekeeper-db lakekeeper-migrate lakekeeper trino
+GROUP_superset   := superset-db superset-init superset
+GROUP_airflow    := airflow-db airflow-init airflow-apiserver airflow-scheduler airflow-dag-processor
+GROUP_mlflow     := mlflow-db mlflow
+GROUP_monitoring := prometheus alertmanager grafana cadvisor node-exporter kminion \
+                    postgres-exporter statsd-exporter
+GROUPS := source kafka connect lakehouse superset airflow mlflow monitoring
+
+# Services of the group in the target name (% = group); unknown group -> error
+group = $(or $(GROUP_$*),$(error Unknown group "$*". Groups: $(GROUPS)))
+
+up-%: ## Start a group and wait until it is healthy
+	$(COMPOSE) up -d --no-build --wait $(group)
+
+stop-%: ## Stop a group (containers and data are kept)
+	$(COMPOSE) stop $(group)
+
+restart-%: ## Restart a group's containers (does not pick up compose / .env changes: use up-<group>)
+	$(COMPOSE) restart $(group)
+
+logs-%: ## Follow a group's logs (last 100 lines each)
+	$(COMPOSE) logs -f --tail 100 $(group)
+
+ps-%: ## Show a group's containers
+	$(COMPOSE) ps -a $(group)
+
+# ===== Catalog and connectors (make deploy applies them; run one alone to re-apply it) =====
+.PHONY: lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
+        iceberg-sink iceberg-sink-status iceberg-sink-delete
+lakekeeper-bootstrap: ## Create the Lakekeeper warehouse + namespaces (before iceberg-sink)
 	@bash ./scripts/lakekeeper-bootstrap.sh
 
-# Register (or update) the Debezium Postgres CDC connector
-cdc-connector:
+cdc-connector: ## Register or update the Debezium Postgres CDC connector
 	@bash $(CDC_CONNECTOR) register
 
-cdc-connector-status:
+cdc-connector-status: ## State of the CDC connector and its task
 	@bash $(CDC_CONNECTOR) status
 
-cdc-connector-delete:
+cdc-connector-delete: ## Delete the CDC connector
 	@bash $(CDC_CONNECTOR) delete
 
-# Register (or update) the Iceberg sink: Kafka CDC topics -> bronze.* tables
-iceberg-sink:
+iceberg-sink: ## Register or update the Iceberg sink (CDC topics -> bronze.* tables)
 	@bash $(ICEBERG_SINK) register
 
-iceberg-sink-status:
+iceberg-sink-status: ## State of the Iceberg sink and its task
 	@bash $(ICEBERG_SINK) status
 
-iceberg-sink-delete:
+iceberg-sink-delete: ## Delete the Iceberg sink
 	@bash $(ICEBERG_SINK) delete
 
-# ----- Spark batch jobs (each runs in a throwaway container) -----
-# Pass ARGS="--full-refresh" to ignore watermarks and reprocess everything.
-# Each run needs ~2GB RAM: stop the simulator / control-center first on small machines.
-spark-build:
+# ===== Spark batch jobs (each run is a throwaway container, ~2GB RAM) =====
+# ARGS="--full-refresh" ignores watermarks and reprocesses everything
+.PHONY: spark-build spark-test spark-silver spark-gold spark-all
+spark-build: ## Build the spark-jobs image
 	$(COMPOSE) --profile spark build spark-jobs
 
-spark-test:
+spark-test: ## Unit tests in the spark-jobs image
 	$(SPARK_RUN) test
 
-# Bronze -> Silver: dedup CDC, clean, enrich, MERGE (bad rows -> silver.trips_quarantine)
-spark-silver:
+spark-silver: ## Bronze -> Silver: dedup CDC, clean, enrich, MERGE (bad rows -> quarantine)
 	$(SPARK_RUN) bronze_to_silver $(ARGS)
 
-# Silver -> Gold: recompute changed days of the marts
-spark-gold:
+spark-gold: ## Silver -> Gold: recompute the changed days of the marts
 	$(SPARK_RUN) silver_to_gold $(ARGS)
 
-spark-all:
+spark-all: ## Bronze -> Silver -> Gold in one run
 	$(SPARK_RUN) all $(ARGS)
 
-# ----- Demand model (demand-forecast/; MLflow UI at http://localhost:$MLFLOW_PORT) -----
-demand-build:
+# ===== Demand model (demand-forecast/; MLflow UI at http://localhost:$MLFLOW_PORT) =====
+# Exit code 99 = nothing to do (the Airflow task ends skipped)
+.PHONY: demand-build demand-test demand-retrain demand-predict
+demand-build: ## Build the demand-forecast image
 	$(COMPOSE) --profile ml build demand-forecast
 
-demand-test:
+demand-test: ## Unit tests in the demand-forecast image
 	$(COMPOSE) run --rm --no-deps --entrypoint pytest demand-forecast -q -p no:cacheprovider
 
-# Retrain now, as the demand_model_retrain DAG does. Exit code 99 = not enough new data;
-# ARGS="--force" trains anyway (the result is still only promoted if it is better)
-demand-retrain:
+demand-retrain: ## Retrain as the DAG does; ARGS=--force trains without a week of new data
 	$(DEMAND_RUN) train $(ARGS)
 
-# Forecast every origin not scored yet into ml.demand_forecast, as the
-# demand_forecast_predict DAG does after each Gold refresh. Exit code 99 = nothing new
-demand-predict:
+demand-predict: ## Forecast every origin not scored yet into ml.demand_forecast
 	$(DEMAND_RUN) predict $(ARGS)
 
-# ----- Trino (read-only SQL over the lakehouse) -----
-# Interactive shell, e.g. SELECT * FROM gold.mart_kpi_daily;
-trino-cli:
-	docker exec -it trino trino --catalog lakehouse
+# ===== Trino (read-only SQL over the lakehouse) =====
+.PHONY: trino-cli trino-query
+trino-cli: ## Interactive SQL shell on the lakehouse catalog
+	$(COMPOSE) exec trino trino --catalog lakehouse
 
-# One-off query: make trino-query Q="SHOW TABLES FROM gold"
-trino-query:
-	@docker exec trino trino --catalog lakehouse --output-format ALIGNED --execute "$(Q)" 2>&1 \
+trino-query: ## One query: make trino-query Q="SHOW TABLES FROM gold"
+	@$(COMPOSE) exec -T trino trino --catalog lakehouse --output-format ALIGNED --execute "$(Q)" 2>&1 \
 		| grep -vE "jline|Unable to create a system terminal"
 
-# ----- Superset (BI) -----
-# Create/update the Trino connection, datasets, charts and dashboards (idempotent)
-superset-bootstrap:
-	docker exec superset python /app/bootstrap/bootstrap.py
+# ===== Superset (BI) =====
+.PHONY: superset-bootstrap
+superset-bootstrap: ## Create or update the Trino connection, datasets, charts and dashboards
+	$(COMPOSE) exec -T superset python /app/bootstrap/bootstrap.py
 
-# ----- Airflow (orchestration) -----
-# List DAGs and any DAG import errors
-airflow-dags:
-	@docker exec airflow-scheduler airflow dags list
-	@docker exec airflow-scheduler airflow dags list-import-errors
+# ===== Airflow (orchestration) =====
+.PHONY: airflow-dags airflow-trigger
+airflow-dags: ## List DAGs and DAG import errors
+	@$(COMPOSE) exec -T airflow-scheduler airflow dags list
+	@$(COMPOSE) exec -T airflow-scheduler airflow dags list-import-errors
 
-# Trigger a DAG run now: make airflow-trigger DAG=lakehouse_refresh
-airflow-trigger:
-	docker exec airflow-scheduler airflow dags trigger $(DAG)
+airflow-trigger: ## Run a DAG now: make airflow-trigger DAG=lakehouse_refresh
+	$(COMPOSE) exec -T airflow-scheduler airflow dags trigger $(DAG)
 
-# ----- Monitoring (Prometheus + Grafana) -----
-# Regenerate the dashboard JSON from infra/configs/grafana/build_dashboards.py
-grafana-dashboards:
+# ===== Monitoring (Prometheus + Grafana) =====
+.PHONY: grafana-dashboards prometheus-test prometheus-reload
+grafana-dashboards: ## Regenerate the dashboard JSON (infra/configs/grafana/build_dashboards.py)
 	python3 infra/configs/grafana/build_dashboards.py
 
-# Unit-test the alert rules (infra/configs/prometheus/tests): which alerts fire, and
-# which must stay quiet (e.g. data gaps while the host sleeps)
-prometheus-test:
-	docker run --rm --entrypoint promtool -v "$(CURDIR)/infra/configs/prometheus:/etc/prometheus:ro" \
-		-w /etc/prometheus/tests prom/prometheus:$$(grep ^PROMETHEUS_VERSION= .env | cut -d= -f2) test rules alerts_test.yml
+prometheus-test: ## Unit-test the alert rules: which alerts fire and which stay quiet
+	$(PROMTOOL) test rules /etc/prometheus/tests/alerts_test.yml
 
-# Validate the Prometheus config + alert rules, test them, then hot-reload
-prometheus-reload: prometheus-test
-	docker run --rm --entrypoint promtool -v "$(CURDIR)/infra/configs/prometheus:/etc/prometheus:ro" \
-		prom/prometheus:$$(grep ^PROMETHEUS_VERSION= .env | cut -d= -f2) check config /etc/prometheus/prometheus.yml
-	curl -sf -X POST http://localhost:$$(grep ^PROMETHEUS_PORT= .env | cut -d= -f2)/-/reload && echo "Prometheus reloaded"
+prometheus-reload: prometheus-test ## Check config + rules, test them, then hot-reload Prometheus
+	$(PROMTOOL) check config /etc/prometheus/prometheus.yml
+	curl -sf -X POST http://localhost:$(call env,PROMETHEUS_PORT)/-/reload && echo "Prometheus reloaded"

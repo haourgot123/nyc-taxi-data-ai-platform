@@ -52,11 +52,20 @@ deploy an older SHA the same way.
 
 ## Day to day
 
+`make` (or `make help`) lists every command.
+
 | Command | What it does |
 |---|---|
 | `make status` | Containers + connector states; non-zero exit if anything is unhealthy |
 | `make simulator` | Start the trip simulator |
+| `make up-<group>` / `stop-<group>` | Start (and wait until healthy) or stop one group of services |
+| `make logs-<group>` / `ps-<group>` / `restart-<group>` | Follow its logs, list its containers, restart them |
 | `make airflow-trigger DAG=lakehouse_refresh` | Run the Bronze → Silver → Gold refresh now |
+
+Groups: `source` (Postgres), `kafka`, `connect` (Debezium + Iceberg sink), `lakehouse`
+(Lakekeeper + Trino), `superset`, `airflow`, `mlflow`, `monitoring`. `up-<group>` also
+starts what the group depends on (`up-connect` starts Postgres and Kafka); `stop-<group>`
+stops only that group and keeps containers and volumes.
 
 ## MLflow
 
