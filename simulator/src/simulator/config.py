@@ -58,7 +58,7 @@ class Settings:
             pg_db=env("POSTGRES_DB", "cdc"),
             pg_user=env("POSTGRES_USER", "cdc"),
             pg_password=env("POSTGRES_PASSWORD", "cdc"),
-            months=_split_months(env("SIMULATOR_MONTHS", "2024-01")),
+            months=_split_months(env("SIMULATOR_MONTHS", "2026-01")),
             data_dir=Path(env("SIMULATOR_DATA_DIR") or _default_data_dir()),
             speed=float(env("SIMULATOR_SPEED", "60")),
         )

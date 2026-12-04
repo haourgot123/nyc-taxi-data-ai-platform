@@ -1,0 +1,72 @@
+---
+# MLflow: experiment tracking + model registry. Runs, metrics and registered model
+# versions live in Postgres; model files go to S3 next to the lakehouse
+# (s3://<bucket>/mlflow/). The server proxies artifact uploads and downloads, so
+# clients (notebooks, Airflow tasks) only need the tracking URL, never AWS keys.
+services:
+  # Tracking + registry state; separate from the other databases on purpose
+  mlflow-db:
+    image: postgres:${POSTGRES_VERSION}
+    container_name: mlflow-db
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: mlflow
+      POSTGRES_USER: mlflow
+      POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD}
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U mlflow -d mlflow']
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    volumes:
+      - mlflow_db_data:/var/lib/postgresql/data
+
+  mlflow:
+    # python:slim + mlflow + Postgres driver + boto3 (see the Dockerfile)
+    build:
+      context: ../images/mlflow
+      args:
+        MLFLOW_VERSION: ${MLFLOW_VERSION}
+    image: ${IMAGE_PREFIX:-nyc-taxi}/mlflow:${MLFLOW_VERSION}-${IMAGE_TAG:-local}
+    container_name: mlflow
+    # Come back automatically after a crash / OOM kill
+    restart: unless-stopped
+    depends_on:
+      mlflow-db:
+        condition: service_healthy
+    ports:
+      # Host 5000 is taken by the macOS AirPlay receiver
+      - "${MLFLOW_PORT}:5000"
+    command:
+      - mlflow
+      - server
+      - --host=0.0.0.0
+      - --port=5000
+      # Creates / migrates its tables on start
+      - --backend-store-uri=postgresql://mlflow:${MLFLOW_DB_PASSWORD}@mlflow-db:5432/mlflow
+      # Proxied artifact store: clients upload through the server (mlflow-artifacts:/)
+      - --serve-artifacts
+      - --artifacts-destination=s3://${LAKEHOUSE_BUCKET}/mlflow
+      # Host headers the server answers to: the UI / notebooks on the host and
+      # other containers (Airflow tasks) on the compose network
+      - --allowed-hosts=localhost:${MLFLOW_PORT},127.0.0.1:${MLFLOW_PORT},mlflow:5000,localhost:5000
+      # Default is 4 workers; requests here are a handful per training / forecast run
+      - --workers=2
+    environment:
+      # Read by boto3 for the S3 artifact store
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_DEFAULT_REGION: ${AWS_REGION}
+      # Background job runner for the GenAI features (trace scoring, archival...): 8
+      # worker processes, ~2GB RAM in total. Tracking and the registry do not use it
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    healthcheck:
+      test: ['CMD', 'python', '-c', 'import urllib.request; urllib.request.urlopen("http://localhost:5000/health", timeout=5)']
+      start_period: 30s
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+volumes:
+  mlflow_db_data:

@@ -23,6 +23,10 @@ x-airflow: &airflow-common
     AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_SECRET_KEY}
     # Airflow 3 task runners report back through the API server
     AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    # Lifetime of the token a task uses for that (default 10 min). A 31-minute retrain
+    # task could not report its result ("Signature has expired"): keep it above the
+    # longest execution_timeout (2h, demand_model_retrain)
+    AIRFLOW__EXECUTION_API__JWT_EXPIRATION_TIME: "10800"
     AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
     # DAG / task / scheduler metrics as StatsD, turned into Prometheus metrics by
     # statsd-exporter (mapping in infra/configs/prometheus/statsd-mapping.yml)
@@ -37,6 +41,9 @@ x-airflow: &airflow-common
     # Must match the image in compose.spark.yaml
     SPARK_JOBS_IMAGE: ${IMAGE_PREFIX:-nyc-taxi}/spark-jobs:${SPARK_VERSION}-${IMAGE_TAG:-local}
     SPARK_DRIVER_MEMORY: ${SPARK_DRIVER_MEMORY}
+    # Demand model jobs (demand_model_retrain DAG). Must match compose.demand-forecast.yaml
+    DEMAND_FORECAST_IMAGE: ${IMAGE_PREFIX:-nyc-taxi}/demand-forecast:${IMAGE_TAG:-local}
+    MLFLOW_TRACKING_URI: http://mlflow:5000
     ICEBERG_REST_URI: http://lakekeeper:8181/catalog
     LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}
     COMPOSE_NETWORK: nyc-taxi_default

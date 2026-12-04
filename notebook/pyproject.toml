@@ -1,0 +1,26 @@
+[project]
+name = "nyc-taxi-notebook"
+version = "0.1.0"
+description = "Offline exploration and model prototyping for NYC taxi demand forecasting"
+requires-python = ">=3.11"
+dependencies = [
+    # Features, model wrapper and MLflow logging: the same package the pipeline jobs run.
+    # The "notebook" extra adds DuckDB for reading the raw TLC Parquet files
+    "demand-forecast[notebook]",
+    "ipykernel>=6.29",
+    "matplotlib>=3.9",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+# Editable: a change in ../demand-forecast is picked up on the next kernel restart
+demand-forecast = { path = "../demand-forecast", editable = true }
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]

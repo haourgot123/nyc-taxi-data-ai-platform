@@ -2,11 +2,13 @@ CDC_CONNECTOR := ./scripts/cdc-connector.sh
 ICEBERG_SINK := ./scripts/iceberg-sink.sh
 COMPOSE := docker compose -f infra/dockers/compose.yaml
 SPARK_RUN := $(COMPOSE) run --rm spark-jobs
+DEMAND_RUN := $(COMPOSE) run --rm demand-forecast
 
 .PHONY: deploy status simulator \
         lakekeeper-bootstrap cdc-connector cdc-connector-status cdc-connector-delete \
         iceberg-sink iceberg-sink-status iceberg-sink-delete \
         spark-build spark-test spark-silver spark-gold spark-all \
+        demand-build demand-test demand-retrain demand-predict \
         trino-cli trino-query superset-bootstrap airflow-dags airflow-trigger \
         grafana-dashboards prometheus-test prometheus-reload
 
@@ -70,6 +72,23 @@ spark-gold:
 
 spark-all:
 	$(SPARK_RUN) all $(ARGS)
+
+# ----- Demand model (demand-forecast/; MLflow UI at http://localhost:$MLFLOW_PORT) -----
+demand-build:
+	$(COMPOSE) --profile ml build demand-forecast
+
+demand-test:
+	$(COMPOSE) run --rm --no-deps --entrypoint pytest demand-forecast -q -p no:cacheprovider
+
+# Retrain now, as the demand_model_retrain DAG does. Exit code 99 = not enough new data;
+# ARGS="--force" trains anyway (the result is still only promoted if it is better)
+demand-retrain:
+	$(DEMAND_RUN) train $(ARGS)
+
+# Forecast every origin not scored yet into ml.demand_forecast, as the
+# demand_forecast_predict DAG does after each Gold refresh. Exit code 99 = nothing new
+demand-predict:
+	$(DEMAND_RUN) predict $(ARGS)
 
 # ----- Trino (read-only SQL over the lakehouse) -----
 # Interactive shell, e.g. SELECT * FROM gold.mart_kpi_daily;

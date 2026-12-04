@@ -16,8 +16,10 @@ from lakehouse_jobs.common.spark import CATALOG
 
 log = logging.getLogger(__name__)
 
+# Written by the demand-forecast `predict` job (pyiceberg), one small commit per refresh
+DEMAND_FORECAST = "ml.demand_forecast"
 # Tables written in small increments (Kafka sink every minute, Silver every refresh)
-COMPACT_TABLES = ["bronze.trips", ddl.SILVER_TRIPS]
+COMPACT_TABLES = ["bronze.trips", ddl.SILVER_TRIPS, DEMAND_FORECAST]
 # Snapshots accumulate on every table that gets rewritten
 EXPIRE_TABLES = (
     ["bronze.trips", "bronze.taxi_zones"]
@@ -25,6 +27,7 @@ EXPIRE_TABLES = (
     + [ddl.PIPELINE_WATERMARKS]
     + list(ddl.GOLD_DIMS)
     + list(ddl.GOLD_MARTS)
+    + [DEMAND_FORECAST]
 )
 
 TARGET_FILE_BYTES = 128 * 1024 * 1024

@@ -18,9 +18,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 COMPOSE=(docker compose -f "$ROOT_DIR/infra/dockers/compose.yaml")
-# Images outside the default profile must exist too: Airflow starts spark-jobs
-# containers itself, and the simulator is started on demand (make simulator)
-ALL_PROFILES=(--profile spark --profile simulator)
+# Images outside the default profile must exist too: Airflow starts spark-jobs and
+# demand-forecast containers itself, and the simulator is started on demand (make simulator)
+ALL_PROFILES=(--profile spark --profile ml --profile simulator)
 WAIT_TIMEOUT="${WAIT_TIMEOUT:-600}"
 
 # Image values given in the environment (CI) win over .env, as in docker compose

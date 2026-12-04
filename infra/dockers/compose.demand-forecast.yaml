@@ -1,0 +1,28 @@
+---
+services:
+  # Demand model jobs. Not a long-running service: Airflow (demand_model_retrain,
+  # demand_forecast_predict DAGs) starts a throwaway container per run, the same image as
+  #   docker compose -f infra/dockers/compose.yaml run --rm demand-forecast train --force
+  demand-forecast:
+    build: ../../demand-forecast
+    image: ${IMAGE_PREFIX:-nyc-taxi}/demand-forecast:${IMAGE_TAG:-local}
+    profiles: ["ml"]
+    depends_on:
+      trino:
+        condition: service_healthy
+      mlflow:
+        condition: service_healthy
+      lakekeeper:
+        condition: service_healthy
+    environment:
+      # Read-only SQL over Gold; model files go through the MLflow server
+      TRINO_HOST: trino
+      TRINO_PORT: 8080
+      TRINO_USER: demand-forecast
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      # `predict` writes ml.demand_forecast (Trino is read-only), like the Spark jobs
+      ICEBERG_REST_URI: http://lakekeeper:8181/catalog
+      LAKEHOUSE_WAREHOUSE: ${LAKEHOUSE_WAREHOUSE}
+      AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID}
+      AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY}
+      AWS_REGION: ${AWS_REGION}

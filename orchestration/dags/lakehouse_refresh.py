@@ -1,10 +1,11 @@
-"""Refresh Silver and Gold from Bronze every 30 minutes, then check data quality."""
+"""Refresh Silver and Gold from Bronze every 30 minutes, check data quality, publish."""
 
 from datetime import datetime
 
 from airflow.providers.common.sql.operators.sql import SQLCheckOperator
+from airflow.providers.standard.operators.empty import EmptyOperator
 from airflow.sdk import DAG, Param
-from common import DEFAULT_ARGS, spark_task
+from common import DEFAULT_ARGS, GOLD_DEMAND, spark_task
 
 TRINO_CONN = "trino_lakehouse"
 # Appends --full-refresh when the DAG is triggered with {"full_refresh": true}
@@ -53,4 +54,8 @@ with DAG(
         for name, sql in QUALITY_CHECKS.items()
     ]
 
-    bronze_to_silver >> silver_to_gold >> checks
+    # Only data that passed every check is announced to the jobs downstream
+    # (demand_forecast_predict)
+    gold_published = EmptyOperator(task_id="gold_published", outlets=[GOLD_DEMAND])
+
+    bronze_to_silver >> silver_to_gold >> checks >> gold_published

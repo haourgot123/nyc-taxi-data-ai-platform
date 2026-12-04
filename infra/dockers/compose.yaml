@@ -25,5 +25,9 @@ include:
     env_file: ../../.env
   - path: compose.airflow.yaml
     env_file: ../../.env
+  - path: compose.mlflow.yaml
+    env_file: ../../.env
+  - path: compose.demand-forecast.yaml
+    env_file: ../../.env
   - path: compose.monitoring.yaml
     env_file: ../../.env
